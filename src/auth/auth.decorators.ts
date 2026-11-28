@@ -11,56 +11,46 @@ export const APPWRITE_LABELS_KEY = 'nestjs-appwrite-sdk:labels';
 export const APPWRITE_TEAMS_KEY = 'nestjs-appwrite-sdk:teams';
 export const APPWRITE_VERIFIED_EMAIL_KEY = 'nestjs-appwrite-sdk:verified-email';
 
-/** Where the guard stores the auth context on the request. */
+/** Property under which the guard stores the auth context on the request or socket. */
 export const APPWRITE_AUTH_CONTEXT = Symbol.for('nestjs-appwrite-sdk:auth-context');
 
 export interface TeamRequirement {
   teamId: string;
-  /** Roles that qualify. Empty means any confirmed member. */
+  /** Any of these roles qualifies. Empty means any confirmed member. */
   roles: string[];
 }
 
 /**
- * Lets a route through `AppwriteAuthGuard` without checking credentials.
- *
- * Ignored when the handler or its class also has `@RequireLabels()`,
- * `@RequireTeam()` or `@RequireVerifiedEmail()`: those always need a
- * signed-in user who meets them.
+ * Skips authentication. Ignored when the handler or its class has a
+ * requirement decorator, so a public controller can't expose a restricted route.
  */
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_PUBLIC_KEY, true);
 
 /**
- * Signs the user in when the request has valid credentials, and lets it
- * through as a guest when it has none or they are invalid.
- * `@CurrentUser()` is then `undefined` for guests.
- *
- * Like `@Public()`, it is ignored on routes with a requirement decorator.
+ * Authenticates when credentials are valid and continues as a guest otherwise.
+ * Ignored, like `@Public()`, when a requirement decorator applies.
  */
 export const OptionalAuth = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_OPTIONAL_AUTH_KEY, true);
 
-/**
- * Requires one of these user labels (set with `users.updateLabels()`).
- * Several `@RequireLabels()` on a class and its handler must all be met.
- */
+/** Requires any one of the labels. Decorators on the class and handler must all pass. */
 export const RequireLabels = (...labels: string[]): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_LABELS_KEY, [labels]);
 
 /**
- * Requires a confirmed membership of a team, optionally with one of the
- * given roles. Several `@RequireTeam()` on a class and its handler must all be met.
+ * Requires a confirmed team membership, with any one of `roles` if given.
+ * Decorators on the class and handler must all pass.
  */
 export const RequireTeam = (teamId: string, ...roles: string[]): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_TEAMS_KEY, [{ teamId, roles } satisfies TeamRequirement]);
 
-/** Requires a verified email address. */
 export const RequireVerifiedEmail = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_VERIFIED_EMAIL_KEY, true);
 
 type RequestWithAuth = { [APPWRITE_AUTH_CONTEXT]?: AppwriteAuthContext | null };
 
-/** The auth context the guard stored on a request: `null` for a guest, `undefined` if the guard did not run. */
+/** `null` for a guest, `undefined` when the guard did not run. */
 export function getAppwriteAuthContext(request: object): AppwriteAuthContext | null | undefined {
   return (request as RequestWithAuth)[APPWRITE_AUTH_CONTEXT];
 }
@@ -80,10 +70,7 @@ function contextFrom(ctx: ExecutionContext, decorator: string): AppwriteAuthCont
   return auth;
 }
 
-/**
- * The signed-in Appwrite user, or one of its fields: `@CurrentUser('$id') id: string`.
- * `undefined` for guests on `@OptionalAuth()` routes.
- */
+/** The signed-in user, or one field of it: `@CurrentUser('$id')`. `undefined` for guests. */
 export const CurrentUser: (field?: keyof Models.User) => ParameterDecorator = createParamDecorator(
   (field: keyof Models.User | undefined, ctx: ExecutionContext) => {
     const user = contextFrom(ctx, 'CurrentUser')?.user;
@@ -92,15 +79,8 @@ export const CurrentUser: (field?: keyof Models.User) => ParameterDecorator = cr
 );
 
 /**
- * A `Client` acting as the signed-in user, so Appwrite applies that user's
- * permissions. Pass a service class to get that service built on the client:
- *
- * ```ts
- * list(@AppwriteSession(TablesDB) tables: TablesDB) {}
- * raw(@AppwriteSession() client: Client) {}
- * ```
- *
- * `undefined` for guests on `@OptionalAuth()` routes.
+ * A client acting as the signed-in user, or a service built on it:
+ * `@AppwriteSession(TablesDB) tables: TablesDB`. `undefined` for guests.
  */
 export const AppwriteSession: (service?: AppwriteServiceClass) => ParameterDecorator =
   createParamDecorator((service: AppwriteServiceClass | undefined, ctx: ExecutionContext) => {
@@ -108,16 +88,12 @@ export const AppwriteSession: (service?: AppwriteServiceClass) => ParameterDecor
     return client && service ? new service(client) : client;
   });
 
-/** The full `AppwriteAuthContext`, or `null` for guests on `@OptionalAuth()` routes. */
+/** `null` for guests. */
 export const AppwriteAuth = createParamDecorator((_: unknown, ctx: ExecutionContext) =>
   contextFrom(ctx, 'AppwriteAuth'),
 );
 
-/**
- * A `TableRepository` acting as the signed-in user, so Appwrite applies the
- * user's row permissions: `list(@UserTable('main', 'notes') notes: TableRepository<Note>)`.
- * `undefined` for guests on `@OptionalAuth()` routes.
- */
+/** A `TableRepository` acting as the signed-in user. `undefined` for guests. */
 export const UserTable: (databaseId: string, tableId: string) => ParameterDecorator = (
   databaseId,
   tableId,

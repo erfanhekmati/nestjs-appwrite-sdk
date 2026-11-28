@@ -3,7 +3,7 @@ import { HttpException, HttpStatus, StreamableFile } from '@nestjs/common';
 import { Client, ID, type Models, type Storage } from 'node-appwrite';
 import { InputFile } from 'node-appwrite/file';
 
-/** A file from Nest's `FileInterceptor` (multer), or anything with the same fields. */
+/** The subset of `Express.Multer.File` that uploads need. */
 export interface UploadedFileLike {
   buffer: Uint8Array;
   originalname?: string;
@@ -12,30 +12,24 @@ export interface UploadedFileLike {
 }
 
 export interface UploadOptions {
-  /** File ID. Defaults to `ID.unique()`. */
+  /** Defaults to `ID.unique()`. */
   fileId?: string;
-  /** File name to store. Defaults to the uploaded name, cleaned up. */
+  /** Defaults to the sanitised upload name. */
   filename?: string;
-  /** File permissions, for example from `ownerPermissions(userId)`. */
   permissions?: string[];
   onProgress?: (progress: { progress: number; sizeUploaded: number; chunksTotal: number }) => void;
 }
 
 export interface DownloadOptions {
   /**
-   * Ask the browser to show the file instead of saving it. Only honoured for
-   * types that cannot run scripts (images other than SVG, PDF, plain text,
-   * audio and video); everything else is still sent as an attachment.
+   * Honoured only for types that can't execute script (raster images, PDF,
+   * plain text). Anything else, notably HTML and SVG, stays an attachment.
    */
   inline?: boolean;
-  /**
-   * Largest file to load, in bytes, since the whole file is held in memory.
-   * Larger files get `413`. Defaults to 50 MB.
-   */
+  /** Bytes. The file is buffered in memory; larger files get 413. Defaults to 50 MB. */
   maxSize?: number;
 }
 
-/** Types a browser can display without running scripts from the file. */
 const SAFE_INLINE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -49,9 +43,8 @@ const SAFE_INLINE_TYPES = new Set([
 let cjsInputFile: typeof InputFile | undefined;
 
 /**
- * node-appwrite checks uploads with `instanceof InputFile`, and its CommonJS
- * and ESM builds have separate classes. Use the one from the build that the
- * storage's client came from.
+ * The SDK recognises uploads with `instanceof InputFile`, and its CommonJS and
+ * ESM builds each have their own class, so match the build of `storage`.
  */
 function inputFileClassFor(storage: Storage): typeof InputFile {
   if (storage.client instanceof Client) return InputFile;
@@ -61,10 +54,10 @@ function inputFileClassFor(storage: Storage): typeof InputFile {
   return cjsInputFile;
 }
 
-// oxlint-disable-next-line no-control-regex -- stripping control characters is the point
+// oxlint-disable-next-line no-control-regex -- intentional
 const UNSAFE_NAME_CHARACTERS = /[\x00-\x1f\x7f"]/g;
 
-/** A file name without paths, control characters or quotes, at most 255 characters. */
+/** Strips directories, control characters and quotes; caps the length at 255. */
 export function cleanFileName(name: string | undefined, fallback = 'file'): string {
   const base = (name ?? '').split(/[\\/]/).pop() ?? '';
   const cleaned = base.replace(UNSAFE_NAME_CHARACTERS, '').trim().slice(0, 255);
@@ -72,19 +65,8 @@ export function cleanFileName(name: string | undefined, fallback = 'file'): stri
 }
 
 /**
- * Uploads a file from Nest's `FileInterceptor`. Validate size and type with
- * `ParseFilePipe` first; the uploaded name and type come from the client.
- *
- * @example
- * @Post('avatar')
- * @UseInterceptors(FileInterceptor('file'))
- * upload(
- *   @UploadedFile(new ParseFilePipe({ validators: [new MaxFileSizeValidator({ maxSize: 5e6 })] })) file: Express.Multer.File,
- *   @AppwriteSession(Storage) storage: Storage,
- *   @CurrentUser('$id') userId: string,
- * ) {
- *   return uploadFile(storage, 'avatars', file, { permissions: ownerPermissions(userId) });
- * }
+ * Uploads a file from `FileInterceptor`. Name and type are client-supplied:
+ * validate with `ParseFilePipe` first.
  */
 export async function uploadFile(
   storage: Storage,
@@ -107,7 +89,7 @@ export async function uploadFile(
   });
 }
 
-/** `attachment; filename="..."; filename*=UTF-8''...`, safe for any file name. */
+/** RFC 6266 header with an ASCII fallback and an RFC 5987 UTF-8 name. */
 export function contentDisposition(type: 'inline' | 'attachment', name: string): string {
   const clean = cleanFileName(name);
   const ascii = clean.replace(/[^\x20-\x7e]/g, '_').replace(/[\\"]/g, '_');
@@ -119,10 +101,8 @@ export function contentDisposition(type: 'inline' | 'attachment', name: string):
 }
 
 /**
- * Downloads a file into a `StreamableFile` to return from a route, with its
- * type, size and name. With a user's `Storage`, Appwrite checks that user's
- * permissions. The whole file is held in memory, so prefer Appwrite's own
- * URLs (or file tokens) for very large files.
+ * Returns a file as a `StreamableFile` with type, length and a safe
+ * `Content-Disposition`. Permissions are those of `storage`'s client.
  */
 export async function downloadFile(
   storage: Storage,

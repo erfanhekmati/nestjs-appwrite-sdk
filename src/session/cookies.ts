@@ -1,26 +1,21 @@
-/** How session cookies are set. */
 export interface AppwriteCookieOptions {
-  /** `Domain` attribute. Omit it to keep the cookie on the exact host (safest). */
+  /** Omit to scope the cookie to the exact host, the safest choice. */
   domain?: string;
-  /** `Path` attribute. Defaults to `/`. */
+  /** Defaults to `/`. */
   path?: string;
   /**
-   * `Secure` attribute. Defaults to `true`. Chrome and Firefox accept secure
-   * cookies on `http://localhost`; Safari does not, so turn it off only for
-   * local development over plain http in Safari.
+   * Defaults to `true`. Chrome and Firefox allow secure cookies on
+   * `http://localhost`; Safari does not.
    */
   secure?: boolean;
-  /** `SameSite` attribute. Defaults to `lax`. `none` needs `secure`. */
+  /** Defaults to `lax`. `none` requires `secure`. */
   sameSite?: 'lax' | 'strict' | 'none';
 }
 
 export type ResolvedCookieOptions = Required<Omit<AppwriteCookieOptions, 'domain'>> &
   Pick<AppwriteCookieOptions, 'domain'>;
 
-/**
- * The parts of an HTTP response this package uses to set cookies: Express
- * (`append`), Fastify (`header` on a reply) and Node.js (`setHeader`).
- */
+/** Structural type covering Express, Fastify and Node.js responses. */
 export interface ResponseLike {
   append?(name: string, value: string): unknown;
   header?(name: string, value: string): unknown;
@@ -31,14 +26,14 @@ export interface ResponseLike {
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const DOMAIN = /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i;
-// oxlint-disable-next-line no-control-regex -- rejecting control characters is the point
+// oxlint-disable-next-line no-control-regex -- intentional
 const PATH = /^\/[^;\s\x00-\x1f\x7f]*$/;
 
 export function isValidCookieName(name: string): boolean {
   return COOKIE_NAME.test(name);
 }
 
-/** Checks cookie options and fills in defaults. Throws with a readable message. */
+/** Validated here so a malformed attribute can't be injected into `Set-Cookie`. */
 export function resolveCookieOptions(
   options: AppwriteCookieOptions = {},
   where: string,
@@ -73,7 +68,7 @@ export interface SerializeCookieOptions extends ResolvedCookieOptions {
   httpOnly?: boolean;
 }
 
-/** Builds a `Set-Cookie` header value. The value is percent-encoded. */
+/** The value is percent-encoded; the name must be a valid token. */
 export function serializeCookie(
   name: string,
   value: string,
@@ -91,16 +86,14 @@ export function serializeCookie(
   return parts.join('; ');
 }
 
-/** Adds a `Set-Cookie` header without dropping ones already set. */
+/** Appends rather than replaces, so cookies set earlier in the request survive. */
 export function appendSetCookie(response: ResponseLike, cookie: string): void {
   if (typeof response.append === 'function') {
-    // Express
     response.append('Set-Cookie', cookie);
   } else if (typeof response.header === 'function' && response.raw) {
-    // Fastify keeps every set-cookie header it is given.
+    // Fastify accumulates set-cookie values.
     response.header('set-cookie', cookie);
   } else if (typeof response.setHeader === 'function') {
-    // Node.js
     const current = response.getHeader?.('set-cookie');
     const list = current === undefined ? [] : Array.isArray(current) ? current : [String(current)];
     response.setHeader('Set-Cookie', [...list.map(String), cookie]);

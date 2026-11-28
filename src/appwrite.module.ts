@@ -1,4 +1,5 @@
 import { type DynamicModule, Logger, Module, type Provider } from '@nestjs/common';
+import { type Client, TablesDB } from 'node-appwrite';
 import {
   type AppwriteServiceClass,
   DEFAULT_CONNECTION,
@@ -7,8 +8,6 @@ import {
   getAppwriteServiceToken,
   getAppwriteTableToken,
 } from './appwrite.constants.js';
-import { TableRepository } from './tables/table-repository.js';
-import { TablesDB, type Client } from 'node-appwrite';
 import {
   type AppwriteConnectionOptions,
   type AppwriteModuleAsyncOptions,
@@ -19,19 +18,13 @@ import {
   resolveAppwriteOptions,
 } from './appwrite.options.js';
 import { createConnectionProviders } from './appwrite.providers.js';
+import { TableRepository } from './tables/table-repository.js';
 
 @Module({})
 export class AppwriteModule {
   /**
-   * Registers a connection to one Appwrite project. The module is global, so
-   * call it once (per connection) in the root module.
-   *
-   * @example
-   * AppwriteModule.forRoot({
-   *   endpoint: 'https://fra.cloud.appwrite.io/v1',
-   *   projectId: process.env.APPWRITE_PROJECT_ID!,
-   *   apiKey: process.env.APPWRITE_API_KEY,
-   * })
+   * Registers a global connection to one project. Options are validated
+   * immediately, so misconfiguration fails at boot.
    */
   static forRoot(options: AppwriteModuleOptions & AppwriteConnectionOptions): DynamicModule {
     const { connection = DEFAULT_CONNECTION, ...moduleOptions } = options;
@@ -41,21 +34,7 @@ export class AppwriteModule {
     ]);
   }
 
-  /**
-   * Registers a connection whose options come from other providers, such as
-   * `ConfigService`.
-   *
-   * @example
-   * AppwriteModule.forRootAsync({
-   *   imports: [ConfigModule],
-   *   inject: [ConfigService],
-   *   useFactory: (config: ConfigService) => ({
-   *     endpoint: config.getOrThrow('APPWRITE_ENDPOINT'),
-   *     projectId: config.getOrThrow('APPWRITE_PROJECT_ID'),
-   *     apiKey: config.getOrThrow('APPWRITE_API_KEY'),
-   *   }),
-   * })
-   */
+  /** Like `forRoot()`, with options from `useFactory`, `useClass` or `useExisting`. */
   static forRootAsync(options: AppwriteModuleAsyncOptions): DynamicModule {
     const connection = options.connection ?? DEFAULT_CONNECTION;
     const optionsToken = getAppwriteOptionsToken(connection);
@@ -98,16 +77,11 @@ export class AppwriteModule {
   }
 
   /**
-   * Makes Appwrite SDK services injectable in a feature module. Pass the
-   * classes imported from `node-appwrite`.
+   * Provides SDK services built on the connection's shared (API key) client.
+   * Inject by class on the default connection, or with `@InjectAppwrite()`.
    *
-   * On the default connection a service is injected by its class:
-   * `constructor(private readonly users: Users) {}`.
-   * On a named connection use `@InjectAppwrite(Users, 'name')`.
-   *
-   * Services use the connection's shared client, which carries the API key
-   * when one is configured. To act as the signed-in user, create the service
-   * from the request's client instead: `new TablesDB(auth.client)`.
+   * The caller's class is constructed and keyed by name, so the CommonJS and
+   * ESM builds of node-appwrite resolve to the same provider.
    */
   static forFeature(
     services: AppwriteServiceClass[],
@@ -143,15 +117,7 @@ export class AppwriteModule {
     return { module: AppwriteModule, providers, exports };
   }
 
-  /**
-   * Makes tables injectable as typed `TableRepository` instances, with the
-   * connection's shared client (the API key):
-   *
-   * ```ts
-   * imports: [AppwriteModule.forTables([{ databaseId: 'main', tableId: 'notes' }])]
-   * constructor(@InjectTable('main', 'notes') private readonly notes: TableRepository<Note>) {}
-   * ```
-   */
+  /** Provides a `TableRepository` per table, on the shared client. Inject with `@InjectTable()`. */
   static forTables(
     tables: { databaseId: string; tableId: string }[],
     connection: string = DEFAULT_CONNECTION,

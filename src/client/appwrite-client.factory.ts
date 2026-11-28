@@ -10,14 +10,8 @@ import {
 } from './request-credentials.js';
 
 /**
- * Creates Appwrite clients for one connection.
- *
- * Clients only hold headers, so creating one per request is cheap. Never put
- * a user's session or the forwarded user agent/IP on a client that is shared
- * between requests.
- *
- * Inject it with `constructor(private readonly appwrite: AppwriteClientFactory)`
- * for the default connection, or `@InjectAppwriteClientFactory('name')`.
+ * Builds clients for one connection. Clients are just headers, so create one
+ * per request rather than sharing a client that carries user state.
  */
 export class AppwriteClientFactory {
   constructor(
@@ -25,7 +19,7 @@ export class AppwriteClientFactory {
     readonly connection: string,
   ) {}
 
-  /** A client with the endpoint and project only: no key, no user. */
+  /** No key, no user. */
   createClient(): Client {
     const client = this.createBaseClient()
       .setEndpoint(this.options.endpoint)
@@ -36,11 +30,8 @@ export class AppwriteClientFactory {
   }
 
   /**
-   * A client with the API key.
-   *
-   * Pass the incoming request to record the end user's user agent (and IP,
-   * when `trustProxy` is on) on what Appwrite stores, such as a new session.
-   * Appwrite only accepts those values from a client with an API key.
+   * Uses the API key. Given the request, forwards the user agent (and the IP when
+   * `trustProxy` is on) so sessions record the end user rather than the server.
    */
   createAdminClient(request?: RequestLike): Client {
     if (!this.options.apiKey) {
@@ -56,12 +47,10 @@ export class AppwriteClientFactory {
     return client;
   }
 
-  /** A client that acts as the user who owns this session secret. */
   createSessionClient(secret: string): Client {
     return this.createClient().setSession(secret);
   }
 
-  /** A client that acts as the user this JWT was issued for. */
   createJwtClient(token: string): Client {
     return this.createClient().setJWT(token);
   }
@@ -72,12 +61,7 @@ export class AppwriteClientFactory {
       : this.createSessionClient(credentials.secret);
   }
 
-  /**
-   * The end user's credentials on this request, or `null` when there are none.
-   *
-   * @throws ForbiddenException when the credentials are the session cookie on
-   * a state-changing request from another origin (see the `csrf` option)
-   */
+  /** @throws ForbiddenException for a cookie session on a cross-origin unsafe request */
   getCredentials(request: RequestLike): AppwriteCredentials | null {
     const found = findCredentials(request, this.options.sessionCookieName);
     if (!found) return null;
@@ -95,18 +79,16 @@ export class AppwriteClientFactory {
   }
 
   /**
-   * A client acting as the user who sent this request, or `null` when the
-   * request carries no Appwrite credentials. The credentials are not checked
-   * with Appwrite here; use `AppwriteAuthGuard` for that.
+   * Does not verify the credentials; use `AppwriteAuthGuard` or `AppwriteAuthService` for that.
    *
-   * @throws ForbiddenException on a cross-origin cookie request, like `getCredentials()`
+   * @throws ForbiddenException for a cookie session on a cross-origin unsafe request
    */
   createClientFromRequest(request: RequestLike): Client | null {
     const credentials = this.getCredentials(request);
     return credentials ? this.createClientForCredentials(credentials) : null;
   }
 
-  /** Builds the bare client. Overridden by the testing module. */
+  /** Seam for `AppwriteTestingModule`. */
   protected createBaseClient(): Client {
     return new Client();
   }

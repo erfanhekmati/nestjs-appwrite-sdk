@@ -26,26 +26,11 @@ interface Requirements {
 }
 
 /**
- * Verifies the Appwrite session or JWT on each request and stores the user
- * for `@CurrentUser()`, `@AppwriteSession()` and `@AppwriteAuth()`.
+ * Authenticates HTTP, GraphQL and WebSocket requests against the default
+ * connection. Register as `APP_GUARD` so routes are closed by default.
  *
- * Register it globally so no route is left open by accident, and mark the
- * open ones with `@Public()`:
- *
- * ```ts
- * providers: [{ provide: APP_GUARD, useClass: AppwriteAuthGuard }]
- * ```
- *
- * `@RequireLabels()`, `@RequireTeam()` and `@RequireVerifiedEmail()` always
- * apply, on the handler or the class: a route with any of them needs a
- * signed-in user who meets them, even when it is also `@Public()` or
- * `@OptionalAuth()`.
- *
- * It handles HTTP, GraphQL (Express or Fastify driver) and WebSocket
- * (Socket.IO, or `ws` with the upgrade request kept on the socket) and denies
- * other contexts, such as microservices, unless they are `@Public()`. On
- * sockets it reads the handshake and stores the user on the socket; a denied
- * message gets Nest's "Forbidden resource" error. It uses the default connection.
+ * Requirement decorators always apply, even alongside `@Public()` or
+ * `@OptionalAuth()`. Other transports (microservices) are denied unless public.
  */
 @Injectable()
 export class AppwriteAuthGuard implements CanActivate {
@@ -62,8 +47,8 @@ export class AppwriteAuthGuard implements CanActivate {
       requirements.labelSets.length > 0 ||
       requirements.teams.length > 0;
 
-    // A requirement anywhere on the route outranks @Public() and @OptionalAuth(),
-    // so a public controller with one admin handler cannot leak that handler.
+    // Requirements outrank @Public()/@OptionalAuth(), so a public controller
+    // can't expose a restricted handler.
     if (!restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_PUBLIC_KEY, targets)) {
       return true;
     }
@@ -76,9 +61,9 @@ export class AppwriteAuthGuard implements CanActivate {
     if (target.transport !== 'ws')
       return this.check(target.request, target.holder, context, requirements, restricted);
 
-    // Nest turns any error other than WsException into "Internal server error" on
-    // sockets, and this package does not depend on @nestjs/websockets. Returning
-    // false makes Nest answer with its own "Forbidden resource" WsException.
+    // Nest reports non-WsException errors on sockets as "Internal server error".
+    // Returning false yields its "Forbidden resource" without depending on
+    // @nestjs/websockets.
     try {
       return await this.check(target.request, target.holder, context, requirements, restricted);
     } catch (error) {

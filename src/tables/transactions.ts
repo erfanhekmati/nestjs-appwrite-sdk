@@ -2,34 +2,24 @@ import { Logger } from '@nestjs/common';
 import type { Models, TablesDB } from 'node-appwrite';
 import type { TableRepository } from './table-repository.js';
 
-/** The transaction `withTransaction()` hands to your function. */
 export interface TransactionScope {
-  /** Transaction ID, for SDK calls you make yourself: `{ transactionId: tx.id }`. */
+  /** Pass as `transactionId` to SDK calls made directly. */
   readonly id: string;
-  /** A repository whose calls all join this transaction. */
+  /** Binds a repository to this transaction. */
   use<Row extends Models.Row>(repository: TableRepository<Row>): TableRepository<Row>;
 }
 
 export interface TransactionOptions {
-  /** Seconds before Appwrite abandons the transaction. Appwrite's default applies when omitted. */
+  /** Seconds before Appwrite expires the transaction. */
   ttl?: number;
 }
 
 const logger = new Logger('AppwriteTransactions');
 
 /**
- * Runs `work` in a TablesDB transaction: commits when it resolves, rolls back
- * when it throws, and returns what it returned. Rows written through
- * `tx.use(repository)` or with `transactionId: tx.id` are applied together
- * or not at all.
- *
- * Use the same client (key or user) for the transaction and its writes.
- *
- * @example
- * await withTransaction(this.tables, async (tx) => {
- *   await tx.use(this.accounts).update(from, { balance: a - amount });
- *   await tx.use(this.accounts).update(to, { balance: b + amount });
- * });
+ * Commits when `work` resolves and rolls back when it, or the commit, throws.
+ * The original error is always rethrown. Use the same client for the
+ * transaction and the writes inside it.
  */
 export async function withTransaction<Result>(
   tables: TablesDB | TableRepository<any>,
@@ -65,7 +55,7 @@ async function rollBack(tables: TablesDB, transactionId: string): Promise<void> 
   try {
     await tables.updateTransaction({ transactionId, rollback: true });
   } catch (error) {
-    // The original error matters more; Appwrite also expires the transaction after its TTL.
+    // Don't mask the original error; the TTL reclaims the transaction anyway.
     logger.warn(
       `Could not roll back transaction ${transactionId}: ${error instanceof Error ? error.message : String(error)}`,
     );

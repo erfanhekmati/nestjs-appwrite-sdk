@@ -3,18 +3,8 @@ import { BaseExceptionFilter } from '@nestjs/core';
 import { isAppwriteException, toHttpException } from './appwrite-exception.utils.js';
 
 /**
- * Answers an `AppwriteException` with the matching HTTP status instead of
- * `500 Internal Server Error` (see `toHttpException()`), and passes every
- * other error on to Nest's default handling.
- *
- * Register it for HTTP apps:
- *
- * ```ts
- * providers: [{ provide: APP_FILTER, useClass: AppwriteExceptionFilter }]
- * ```
- *
- * In WebSocket and microservice contexts it rethrows the mapped exception
- * for that transport's own handling.
+ * Maps `AppwriteException` via `toHttpException()` and defers everything else
+ * to Nest. Outside HTTP it rethrows the mapped error for the transport to handle.
  */
 @Catch()
 export class AppwriteExceptionFilter extends BaseExceptionFilter {

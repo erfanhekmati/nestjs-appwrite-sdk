@@ -1,22 +1,22 @@
 import { Permission, Role } from 'node-appwrite';
 
-/** Appwrite IDs: up to 36 of a-z, A-Z, 0-9, period, hyphen and underscore, not starting with a special character. */
+/** Appwrite's ID format. */
 const APPWRITE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/;
 const ROLE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/;
 
 function assertId(value: string, what: string): void {
-  // A value such as `x")` would otherwise end up inside the permission string.
+  // Rejects input like `x"), read("any` that would inject extra roles.
   if (typeof value !== 'string' || !APPWRITE_ID.test(value)) {
     throw new Error(`nestjs-appwrite-sdk: ${JSON.stringify(value)} is not a valid ${what}.`);
   }
 }
 
 export interface PermissionOptions {
-  /** Also allow update and delete. */
+  /** Also grant update and delete. */
   write?: boolean;
 }
 
-/** Read, update and delete for one user (or read only with `write: false`). */
+/** Read, update and delete for one user. `write` defaults to `true`. */
 export function ownerPermissions(userId: string, options: PermissionOptions = {}): string[] {
   assertId(userId, 'user ID');
   const role = Role.user(userId);
@@ -25,10 +25,7 @@ export function ownerPermissions(userId: string, options: PermissionOptions = {}
     : [Permission.read(role)];
 }
 
-/**
- * Read for the members of a team, or only those with `role`. Add
- * `write: true` to also allow update and delete.
- */
+/** Read for team members, optionally only `role`. `write` defaults to `false`. */
 export function teamPermissions(
   teamId: string,
   options: PermissionOptions & { role?: string } = {},
@@ -45,12 +42,11 @@ export function teamPermissions(
     : [Permission.read(role)];
 }
 
-/** Read for every signed-in user. */
 export function signedInReadPermissions(): string[] {
   return [Permission.read(Role.users())];
 }
 
-/** Read for anyone, including guests. */
+/** Includes guests. */
 export function publicReadPermissions(): string[] {
   return [Permission.read(Role.any())];
 }

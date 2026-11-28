@@ -1,13 +1,13 @@
 export interface SignInLimitOptions {
-  /** Failed sign-ins allowed per IP address and account in each window. Defaults to 10. */
+  /** Per IP and account, per window. Defaults to 10. */
   maxFailures?: number;
-  /** Window length in milliseconds. Defaults to 15 minutes. */
+  /** Defaults to 15 minutes. */
   windowMs?: number;
 }
 
 export type ResolvedSignInLimit = Required<SignInLimitOptions> & { enabled: boolean };
 
-/** An IP address may fail this many times more than one account, across all accounts. */
+/** Per-IP budget across all accounts, as a multiple of the per-account limit. */
 const PER_IP_FACTOR = 5;
 const MAX_KEYS = 10_000;
 
@@ -31,12 +31,8 @@ export function resolveSignInLimit(
 }
 
 /**
- * Counts failed sign-ins in memory, per IP address and account and per IP
- * address. Appwrite does not rate-limit requests made with an API key, so a
- * server that signs users in with its key has to do it.
- *
- * The count lives in each process. Behind several instances, also limit the
- * sign-in route with `@nestjs/throttler` and shared storage.
+ * Fixed-window failure counter, per IP+account and per IP. In-memory and
+ * per process: pair it with a shared throttler when running several instances.
  */
 export class AttemptLimiter {
   private readonly windows = new Map<string, { failures: number; resetAt: number }>();
@@ -46,7 +42,7 @@ export class AttemptLimiter {
     private readonly now: () => number = Date.now,
   ) {}
 
-  /** Seconds until the next attempt is allowed, or 0 when it is allowed now. */
+  /** Seconds to wait, or 0 when allowed. */
   retryAfter(ip: string, account: string): number {
     if (!this.limit.enabled) return 0;
     const wait = (key: string, max: number) => {
@@ -77,7 +73,7 @@ export class AttemptLimiter {
     }
   }
 
-  /** Forgets the failures of an account after it signs in. */
+  /** Resets the account's count; the per-IP count is kept. */
   succeed(ip: string, account: string): void {
     this.windows.delete(this.accountKey(ip, account));
   }

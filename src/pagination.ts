@@ -1,23 +1,20 @@
 import { Query } from 'node-appwrite';
 
-/** The item type of an Appwrite list response, such as `Row` for `RowList<Row>`. */
+/** Element type of a list response, e.g. `Row` for `RowList<Row>`. */
 export type ItemOf<Page> = {
   [Key in keyof Page]: Page[Key] extends readonly (infer Item)[] ? Item : never;
 }[keyof Page];
 
-/** Fetches one page. Add the given queries to your own: `queries: [...mine, ...paging]`. */
+/** Fetches one page; append `paging` to your own queries. */
 export type PageFetcher<Page> = (paging: string[]) => Promise<Page>;
 
 export interface PaginateOptions {
-  /** Items per request. Defaults to 100. */
+  /** Defaults to 100. */
   pageSize?: number;
 }
 
 export interface ListAllOptions extends PaginateOptions {
-  /**
-   * Most items to load. `listAll()` throws instead of loading more, so a
-   * table that grew does not quietly exhaust memory. Defaults to 10 000.
-   */
+  /** Throws beyond this many items rather than growing without bound. Defaults to 10 000. */
   max?: number;
 }
 
@@ -34,18 +31,8 @@ function itemsOf(page: object): { $id: string }[] {
 }
 
 /**
- * Walks every page of any Appwrite list method with cursor pagination, which
- * stays fast on large tables (unlike offsets).
- *
- * Keep the order of your queries stable (for example `Query.orderAsc('$id')`
- * or no order at all), since the cursor is the last item of each page.
- *
- * @example
- * for await (const row of paginate((paging) =>
- *   tables.listRows({ databaseId: 'main', tableId: 'notes', queries: [Query.equal('done', false), ...paging] }),
- * )) {
- *   ...
- * }
+ * Iterates every page of a list method using cursors, which unlike offsets stay
+ * fast on large tables. The query order must be stable across pages.
  */
 export async function* paginate<Page extends { total: number }>(
   fetchPage: PageFetcher<Page>,
@@ -62,17 +49,13 @@ export async function* paginate<Page extends { total: number }>(
     const items = itemsOf(await fetchPage(paging));
     yield* items as ItemOf<Page>[];
     const last = items.at(-1)?.$id;
-    // Also stop when a page brings nothing new, so a server that ignores the cursor cannot loop forever.
+    // Guards against a server that ignores the cursor.
     if (items.length < pageSize || last === undefined || last === cursor) return;
     cursor = last;
   }
 }
 
-/**
- * Loads every page into one array. Use `paginate()` for large results.
- *
- * @throws Error when there are more than `max` items
- */
+/** @throws Error when there are more than `max` items */
 export async function listAll<Page extends { total: number }>(
   fetchPage: PageFetcher<Page>,
   options: ListAllOptions = {},

@@ -24,10 +24,7 @@ export interface ConnectionProviderOverrides {
   createAuthService?: AuthServiceFactory;
 }
 
-/**
- * Providers every connection has, given a provider for its resolved options.
- * Shared by `AppwriteModule` and `AppwriteTestingModule`.
- */
+/** Per-connection providers, shared by `AppwriteModule` and `AppwriteTestingModule`. */
 export function createConnectionProviders(
   connection: string,
   overrides: ConnectionProviderOverrides = {},

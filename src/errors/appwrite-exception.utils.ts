@@ -1,21 +1,15 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 
-/** The fields of node-appwrite's `AppwriteException`. */
+/** Structural type of node-appwrite's `AppwriteException`. */
 export interface AppwriteExceptionLike extends Error {
-  /** HTTP status Appwrite answered with, or `0` when no response was received. */
+  /** HTTP status, or 0 when no response arrived. */
   code: number;
-  /** Appwrite error type, for example `document_not_found`. */
+  /** E.g. `row_not_found`. */
   type: string;
-  /** Raw response body. */
   response: string;
 }
 
-/**
- * Whether an error is an `AppwriteException`.
- *
- * Checks the error's shape instead of `instanceof`, because `node-appwrite`
- * ships separate CommonJS and ESM builds and an app can load either one.
- */
+/** Checks by shape: `instanceof` fails across node-appwrite's CommonJS and ESM builds. */
 export function isAppwriteException(error: unknown): error is AppwriteExceptionLike {
   return (
     error instanceof Error &&
@@ -25,7 +19,7 @@ export function isAppwriteException(error: unknown): error is AppwriteExceptionL
 }
 
 export interface ToHttpExceptionOptions {
-  /** Include Appwrite's error `type` in the response body. Defaults to `true`. */
+  /** Adds `appwriteType` to 4xx bodies. Defaults to `true`. */
   exposeType?: boolean;
 }
 
@@ -45,10 +39,9 @@ const ERROR_NAMES: Partial<Record<number, string>> = {
 };
 
 /**
- * Appwrite error types that mean the server itself is set up wrong (its API
- * key lacks a scope or has expired, or the project ID is wrong), not that the
- * end user did something wrong. Their messages name the key's role, scopes and
- * project, and a `401` would make a frontend sign the user out.
+ * Errors caused by server misconfiguration (key scopes, expired key, wrong
+ * project). Mapped to 502: their messages describe the key, and a 401 would
+ * make clients sign the user out.
  */
 export const APPWRITE_SERVER_SETUP_ERROR_TYPES: ReadonlySet<string> = new Set([
   'general_unauthorized_scope',
@@ -59,17 +52,9 @@ export const APPWRITE_SERVER_SETUP_ERROR_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Turns an `AppwriteException` into the matching Nest `HttpException`.
- *
- * A 4xx keeps its status and Appwrite's message, which describes the
- * request (for example "Row with the requested ID could not be found.").
- * These become `502 Bad Gateway` with a generic message instead, so internal
- * details do not reach the client:
- *
- * - a 5xx, a redirect, or no response at all;
- * - an error caused by the server's own setup (see `APPWRITE_SERVER_SETUP_ERROR_TYPES`).
- *
- * The original error is kept as `cause`.
+ * Client errors (4xx) keep Appwrite's status and message. Everything else,
+ * including `APPWRITE_SERVER_SETUP_ERROR_TYPES`, becomes a generic 502 so
+ * upstream details stay server-side. The original is kept as `cause`.
  */
 export function toHttpException(
   error: AppwriteExceptionLike,

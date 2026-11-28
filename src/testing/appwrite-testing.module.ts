@@ -16,7 +16,7 @@ const OFFLINE_MESSAGE =
   'nestjs-appwrite-sdk/testing: network calls are disabled. Replace the service with ' +
   'overrideProvider(Users).useValue(...) or mock the method you call.';
 
-/** A `Client` that never reaches the network: every request rejects. */
+/** Rejects every request, so an un-mocked call fails loudly instead of hitting the network. */
 export class OfflineClient extends Client {
   override call(): Promise<never> {
     return Promise.reject(new Error(OFFLINE_MESSAGE));
@@ -34,19 +34,14 @@ class OfflineClientFactory extends AppwriteClientFactory {
 }
 
 export interface AppwriteTestingModuleOptions {
-  /** Connection to register. Defaults to the default connection. */
   connection?: string;
-  /** Module options to use instead of the test defaults. */
+  /** Overrides the test defaults. */
   options?: Partial<AppwriteModuleOptions>;
   /**
-   * Who the auth guard sees:
-   * - a user (or partial user): every request is signed in as that user,
-   * - `null`: every request is a guest,
-   * - omitted: credentials are read from the request as usual, and any
-   *   request that has some fails, since the client is offline.
+   * A user signs every request in; `null` makes every request a guest. Omitted,
+   * credentials are read normally (and fail, as the client is offline).
    */
   user?: Partial<Models.User> | null;
-  /** Team memberships of `user`. */
   memberships?: Partial<Models.Membership>[];
 }
 
@@ -79,18 +74,7 @@ class StaticAuthService extends AppwriteAuthService {
   }
 }
 
-/**
- * Stands in for `AppwriteModule.forRoot()` in tests: registers the same
- * providers with a client that never calls Appwrite.
- *
- * @example
- * const moduleRef = await Test.createTestingModule({
- *   imports: [AppwriteTestingModule.forRoot({ user: { labels: ['admin'] } }), ReportsModule],
- * })
- *   .overrideProvider(TablesDB)
- *   .useValue({ listRows: vi.fn().mockResolvedValue({ total: 0, rows: [] }) })
- *   .compile();
- */
+/** Drop-in for `AppwriteModule.forRoot()` with the same providers and an offline client. */
 @Module({})
 export class AppwriteTestingModule {
   static forRoot(testing: AppwriteTestingModuleOptions = {}): DynamicModule {

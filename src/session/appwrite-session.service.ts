@@ -14,52 +14,43 @@ import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
 import { AttemptLimiter } from './attempt-limiter.js';
 import { type ResponseLike, appendSetCookie, serializeCookie } from './cookies.js';
 
-/** How long an OAuth2 sign-in may take, from redirect to callback. */
+/** Upper bound on the time between OAuth2 redirect and callback. */
 const OAUTH_STATE_TTL_SECONDS = 600;
 
 export interface PasswordSignIn {
   email: string;
   password: string;
-  /** Session length in seconds, for example when the user did not tick "remember me". */
+  /** Session length in seconds, e.g. a short session when "remember me" is off. */
   duration?: number;
 }
 
 export interface TokenSignIn {
-  /** `userId` from the magic URL, email OTP, phone or OAuth2 callback. */
+  /** From the magic URL, OTP or OAuth2 callback. */
   userId: string;
-  /** `secret` from the same place. */
   secret: string;
 }
 
 export interface OAuthStart {
   provider: OAuthProvider | `${OAuthProvider}`;
   /**
-   * Your callback route, as an absolute URL, for example
-   * `https://api.example.com/auth/oauth/callback`. Appwrite sends the user
-   * back here with `userId` and `secret`. Its host must be a platform of the project.
+   * Absolute URL of the route that calls `completeOAuth()`. Its host must be a
+   * registered platform of the project.
    */
   callbackUrl: string;
-  /** Where Appwrite sends the user when sign-in fails. Defaults to `callbackUrl`. */
+  /** Defaults to `callbackUrl`. */
   failureUrl?: string;
-  /** Extra OAuth2 scopes to ask the provider for. */
   scopes?: string[];
 }
 
 /**
- * Signs users in and out on the server, the way Appwrite's server-side
- * rendering guide does it: the server creates the session with its API key
- * and keeps the secret in an `HttpOnly` cookie, so browser scripts never see it.
+ * Server-side sign-in following Appwrite's SSR model: sessions are created with
+ * the API key (`sessions.write` scope) and the secret lives in an `HttpOnly`
+ * cookie.
  *
- * Every method that takes a response sets or clears the session cookie on it
- * and returns the session without its secret or OAuth2 provider tokens, so
- * returning it from a route is safe. Without a response, the full session is
- * returned for you to store (for example in a mobile app).
- *
- * Needs `apiKey` with the `sessions.write` scope.
- *
- * Appwrite does not rate-limit requests made with an API key, so failed
- * sign-ins are limited here (see the `signInLimit` option): too many from one
- * IP address get `429`.
+ * When a response is passed, the cookie is set and the returned session has its
+ * secret and provider tokens blanked, so it is safe to return from a route.
+ * Without one, the full session is returned for clients that store the secret
+ * themselves.
  */
 export class AppwriteSessionService {
   private readonly limiter: AttemptLimiter;
@@ -71,17 +62,15 @@ export class AppwriteSessionService {
     this.limiter = new AttemptLimiter(clients.options.signInLimit);
   }
 
-  /** Name of the cookie that holds the OAuth2 `state` between redirect and callback. */
+  /** Holds the OAuth2 `state` between redirect and callback. */
   get oauthStateCookieName(): string {
     return `a_oauth_state_${this.clients.options.projectId}`;
   }
 
   /**
-   * Signs in with email and password.
-   *
-   * @throws ForbiddenException for a cross-origin form post (login CSRF)
-   * @throws HttpException `429` after too many failed attempts
-   * @throws AppwriteException `401 user_invalid_credentials` for a wrong email or password
+   * @throws ForbiddenException on a cross-origin request (login CSRF)
+   * @throws HttpException 429 once `signInLimit` is reached
+   * @throws AppwriteException 401 `user_invalid_credentials`
    */
   async signInWithPassword(
     request: RequestLike,
@@ -100,10 +89,10 @@ export class AppwriteSessionService {
   }
 
   /**
-   * Signs in with a one-time token: a magic URL, an email or phone OTP, or the
-   * `userId` and `secret` of an OAuth2 callback.
+   * Exchanges a one-time token (magic URL, email or phone OTP) for a session.
    *
-   * @throws ForbiddenException for a cross-origin request with an unsafe method
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
+   * @throws HttpException 429 once `signInLimit` is reached
    */
   async signInWithToken(
     request: RequestLike,
@@ -115,13 +104,9 @@ export class AppwriteSessionService {
   }
 
   /**
-   * Starts an OAuth2 sign-in. Returns the provider URL to redirect the user to,
-   * and sets a short-lived cookie with a random `state` that `completeOAuth()`
-   * checks, so nobody can sign a user in to someone else's account by sending
-   * them a callback link.
-   *
-   * @example
-   * res.redirect(await this.sessions.createOAuthUrl(res, { provider: 'google', callbackUrl }));
+   * Returns the provider URL to redirect to, and binds the flow to this browser
+   * with a random `state` cookie. Without that binding, a forwarded callback
+   * link would sign the victim in to the attacker's account.
    */
   async createOAuthUrl(response: ResponseLike, start: OAuthStart): Promise<string> {
     const state = randomBytes(24).toString('base64url');
@@ -137,7 +122,7 @@ export class AppwriteSessionService {
       response,
       serializeCookie(this.oauthStateCookieName, state, {
         ...this.clients.options.cookie,
-        // Lax at most: the callback is a top-level redirect from another site.
+        // Strict would drop the cookie on the provider's cross-site redirect back.
         sameSite: this.clients.options.cookie.sameSite === 'none' ? 'none' : 'lax',
         maxAge: OAUTH_STATE_TTL_SECONDS,
       }),
@@ -146,12 +131,11 @@ export class AppwriteSessionService {
   }
 
   /**
-   * Finishes an OAuth2 sign-in on the callback route. Reads `userId`,
-   * `secret` and `state` from the query string, checks `state` against the
-   * cookie from `createOAuthUrl()`, and creates the session.
+   * Handles the OAuth2 callback: verifies `state` against the cookie, then
+   * exchanges `userId` and `secret` from the query for a session.
    *
-   * @throws BadRequestException when the provider reported a failure or the query is incomplete
    * @throws ForbiddenException when `state` is missing or does not match
+   * @throws BadRequestException when the provider reported a failure
    */
   async completeOAuth(request: RequestLike, response: ResponseLike): Promise<Models.Session> {
     const query = request.query ?? {};
@@ -176,10 +160,10 @@ export class AppwriteSessionService {
   }
 
   /**
-   * Signs the user out of the session on this request, clears the cookie and
-   * forgets the cached user. Does nothing when there is no session.
+   * Deletes the request's session, clears the cookie and evicts the cached user.
+   * A no-op without a session.
    *
-   * @throws ForbiddenException for a cross-origin request with an unsafe method
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
    */
   async signOut(request: RequestLike, response?: ResponseLike): Promise<void> {
     this.assertSameOrigin(request);
@@ -193,12 +177,12 @@ export class AppwriteSessionService {
         sessionId: 'current',
       });
     } catch (error) {
-      // Already gone or expired: the user is signed out either way.
+      // Already expired or deleted.
       if (!(isAppwriteException(error) && error.code === 401)) throw error;
     }
   }
 
-  /** Sets the session cookie for a session that has its secret. */
+  /** @throws Error when the session has no secret (created without an API key). */
   setSessionCookie(response: ResponseLike, session: Models.Session): void {
     if (!session.secret) {
       throw new Error(
@@ -214,7 +198,6 @@ export class AppwriteSessionService {
     );
   }
 
-  /** Clears the session cookie. */
   clearSessionCookie(response: ResponseLike): void {
     appendSetCookie(response, this.expiredCookie(this.sessionCookieName()));
   }
@@ -236,7 +219,7 @@ export class AppwriteSessionService {
     return this.finishSignIn(request, session, response);
   }
 
-  /** Runs a sign-in, counting rejected credentials against the IP address and account. */
+  /** Applies `signInLimit`; only rejected credentials (400/401) count as failures. */
   private async limited(
     request: RequestLike,
     account: string,
@@ -278,7 +261,7 @@ export class AppwriteSessionService {
     return { ...session, secret: '', providerAccessToken: '', providerRefreshToken: '' };
   }
 
-  /** Deletes the session the browser had before signing in again, so it cannot be reused. */
+  /** Revokes the browser's previous session so a planted or stale secret can't be reused. */
   private async endPreviousCookieSession(
     request: RequestLike,
     next: Models.Session,
@@ -294,7 +277,7 @@ export class AppwriteSessionService {
         sessionId: 'current',
       });
     } catch {
-      // Expired or invalid already; nothing to clean up.
+      // Already invalid.
     }
   }
 

@@ -1,22 +1,17 @@
-/** Headers of an incoming request, as Express, Fastify and Node.js expose them. */
 export type RequestHeaders = Record<string, string | string[] | undefined>;
 
-/** The parts of an incoming HTTP request this package reads. */
+/** The request fields this package reads; Express, Fastify and Node.js all fit. */
 export interface RequestLike {
   headers: RequestHeaders;
-  /** HTTP method. Needed for the cross-origin check on cookie sessions. */
+  /** Needed for the cross-origin check on cookie sessions. */
   method?: string;
-  /** Client IP as the HTTP adapter reports it (`req.ip` in Express and Fastify). */
   ip?: string;
-  /** Parsed query string (`req.query` in Express and Fastify). */
   query?: Record<string, unknown>;
 }
 
-/** Credentials an end user sent to identify themselves to Appwrite. */
 export type AppwriteCredentials =
   { type: 'session'; secret: string } | { type: 'jwt'; token: string };
 
-/** Where on the request the credentials were found. */
 export type CredentialSource = 'header' | 'cookie';
 
 export function readHeader(headers: RequestHeaders, name: string): string | undefined {
@@ -26,7 +21,7 @@ export function readHeader(headers: RequestHeaders, name: string): string | unde
   return trimmed ? trimmed : undefined;
 }
 
-/** Reads one cookie from a `Cookie` header without a cookie-parsing dependency. */
+/** Exact-name lookup in a `Cookie` header, so `a_session_x_legacy` never matches `a_session_x`. */
 export function readCookie(cookieHeader: string | undefined, name: string): string | undefined {
   if (!cookieHeader) return undefined;
   for (const part of cookieHeader.split(';')) {
@@ -38,7 +33,7 @@ export function readCookie(cookieHeader: string | undefined, name: string): stri
     try {
       value = decodeURIComponent(value);
     } catch {
-      // Keep the raw value when it is not valid percent-encoding.
+      // Not percent-encoded; use as is.
     }
     return value || undefined;
   }
@@ -47,10 +42,7 @@ export function readCookie(cookieHeader: string | undefined, name: string): stri
 
 const JWT_SHAPE = /^[\w-]+\.[\w-]+\.[\w-]+$/;
 
-/**
- * Like `extractCredentials()`, and also says where the credentials came from.
- * Pass `false` as the cookie name to ignore cookies.
- */
+/** `extractCredentials()` plus where they were found, which the CSRF check needs. */
 export function findCredentials(
   request: RequestLike,
   sessionCookieName: string | false,
@@ -81,15 +73,10 @@ export function findCredentials(
 }
 
 /**
- * Finds the end user's Appwrite credentials on a request. In order:
+ * Precedence: `X-Appwrite-JWT`, `X-Appwrite-Session`, `Authorization: Bearer`
+ * (JWT-shaped tokens only), then the session cookie.
  *
- * 1. `X-Appwrite-JWT` header (a JWT from `account.createJWT()` in a web or mobile app)
- * 2. `X-Appwrite-Session` header (a session secret)
- * 3. `Authorization: Bearer <JWT>` (only when the token has the shape of a JWT)
- * 4. The session cookie (`a_session_<projectId>` unless configured otherwise; `false` skips it)
- *
- * This only reads the request. `AppwriteClientFactory.getCredentials()` also
- * applies the cross-origin check to cookie sessions.
+ * Applies no CSRF check; `AppwriteClientFactory.getCredentials()` does.
  */
 export function extractCredentials(
   request: RequestLike,

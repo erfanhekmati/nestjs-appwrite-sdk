@@ -5,7 +5,7 @@ import type { Models } from 'node-appwrite';
 import type { AppwriteModuleOptions } from '../appwrite.options.js';
 import { createMockMembership, createMockUser } from './mocks.js';
 
-/** A request the fake received, for assertions. Header names are lower case. */
+/** Header names are lower-cased, as Node.js delivers them. */
 export interface RecordedRequest {
   method: string;
   path: string;
@@ -14,15 +14,15 @@ export interface RecordedRequest {
   body: Record<string, unknown>;
 }
 
-/** An error the fake answers with instead of handling a request. */
+/** A canned error response, registered with `FakeAppwrite.fail()`. */
 export interface FakeFailure {
   method?: string;
-  /** Path without `/v1`, or a pattern it must match. */
+  /** Path without the `/v1` prefix. */
   path: string | RegExp;
   status: number;
   type?: string;
   message?: string;
-  /** How many requests fail. Defaults to 1. */
+  /** Defaults to 1. */
   times?: number;
 }
 
@@ -70,36 +70,19 @@ const now = () => new Date().toISOString().replace('Z', '+00:00');
 const id = () => randomBytes(10).toString('hex');
 
 /**
- * An in-memory Appwrite server for integration tests. It speaks enough of the
- * real REST API for `node-appwrite` and this package to run against it:
+ * In-memory Appwrite server for integration tests, covering the account,
+ * users, project sessions and TablesDB rows (with transactions and common
+ * queries). Unsupported queries fail with 400 and unknown routes with 404.
  *
- * - `/ping`
- * - account: get, memberships (paged), sign in with email and password or a
- *   token, OAuth2 tokens, deleting a session
- * - users: get, create JWT; project: delete all sessions
- * - TablesDB rows: create, get, list, update, upsert, delete, with
- *   transactions and the common queries (`equal`, `notEqual`, `lessThan`,
- *   `lessThanEqual`, `greaterThan`, `greaterThanEqual`, `between`, `isNull`,
- *   `isNotNull`, `startsWith`, `endsWith`, `contains`, `limit`, `offset`,
- *   `cursorAfter`, `cursorBefore`, `orderAsc`, `orderDesc`, `select`)
- *
- * It does not enforce row permissions: any signed-in user or API key can
- * read and write every row. Anything else answers `404 general_route_not_found`.
- *
- * @example
- * const fake = await FakeAppwrite.start();
- * const alice = fake.addUser({ $id: 'alice', labels: ['admin'] });
- * const secret = fake.createSession('alice');
- * // AppwriteModule.forRoot(fake.moduleOptions())
- * await fake.close();
+ * Row permissions are stored but not enforced.
  */
 export class FakeAppwrite {
   readonly requests: RecordedRequest[] = [];
 
   private readonly users = new Map<string, StoredUser>();
-  /** Session secret or JWT to user ID and session ID. */
+  /** Keyed by session secret or JWT. */
   private readonly credentials = new Map<string, { userId: string; sessionId: string }>();
-  /** Token secrets for `account.createSession()`. */
+  /** One-time token secret to user ID. */
   private readonly tokens = new Map<string, string>();
   private readonly memberships = new Map<string, Models.Membership[]>();
   private readonly tables = new Map<string, Map<string, Models.Row>>();
@@ -114,7 +97,7 @@ export class FakeAppwrite {
     readonly apiKey: string,
   ) {}
 
-  /** Starts the fake on a free port of 127.0.0.1. */
+  /** Listens on a random port on 127.0.0.1. */
   static async start(options: FakeAppwriteOptions = {}): Promise<FakeAppwrite> {
     let fake: FakeAppwrite | undefined;
     const server = createServer((req, res) => {
@@ -131,39 +114,32 @@ export class FakeAppwrite {
     return fake;
   }
 
-  /** Options for `AppwriteModule.forRoot()` that point at this fake. */
+  /** Options for `AppwriteModule.forRoot()`. */
   moduleOptions(): AppwriteModuleOptions {
     return { endpoint: this.endpoint, projectId: this.projectId, apiKey: this.apiKey };
   }
 
-  /**
-   * Adds a user. Give `options.password` to let it sign in with
-   * `account.createEmailPasswordSession()`.
-   */
+  /** `options.password` enables email/password sign-in for the user. */
   addUser(user: Partial<Models.User> = {}, options: { password?: string } = {}): Models.User {
     const created = createMockUser({ $id: id(), ...user });
     this.users.set(created.$id, { user: created, password: options.password });
     return created;
   }
 
-  /** Creates a session for a user and returns its secret (random unless given). */
+  /** Returns the session secret. */
   createSession(userId: string, secret = `session-${id()}`): string {
     this.requireUser(userId);
     this.credentials.set(secret, { userId, sessionId: id() });
     return secret;
   }
 
-  /** Creates a JWT for a user (random unless given). */
   createJwt(userId: string, jwt = `${id()}.${id()}.${id()}`): string {
     this.requireUser(userId);
     this.credentials.set(jwt, { userId, sessionId: id() });
     return jwt;
   }
 
-  /**
-   * Creates a one-time token secret for `account.createSession({ userId, secret })`,
-   * as a magic URL, email OTP or OAuth2 callback would.
-   */
+  /** A single-use secret for `account.createSession()`, as a magic URL or OTP would issue. */
   createToken(userId: string): string {
     this.requireUser(userId);
     const secret = `token-${id()}`;
@@ -171,7 +147,7 @@ export class FakeAppwrite {
     return secret;
   }
 
-  /** Adds a confirmed team membership unless `confirm: false` is given. */
+  /** Confirmed unless `overrides.confirm` is false. */
   addMembership(
     userId: string,
     teamId: string,
@@ -185,7 +161,6 @@ export class FakeAppwrite {
     return membership;
   }
 
-  /** Adds a row directly, without a request. */
   addRow(
     databaseId: string,
     tableId: string,
@@ -203,17 +178,17 @@ export class FakeAppwrite {
     });
   }
 
-  /** The rows of a table, in insertion order. */
+  /** In insertion order. */
   rows(databaseId: string, tableId: string): Models.Row[] {
     return [...this.table(databaseId, tableId).values()];
   }
 
-  /** Makes matching requests fail, for testing error handling. */
+  /** The next matching request(s) get this error instead of being handled. */
   fail(failure: FakeFailure): void {
     this.failures.push({ times: 1, ...failure });
   }
 
-  /** Forgets users, sessions, rows, recorded requests and planned failures. */
+  /** Clears all state, recorded requests and pending failures. */
   reset(): void {
     this.requests.length = 0;
     this.users.clear();
@@ -425,7 +400,7 @@ export class FakeAppwrite {
     if (txPath && method === 'PATCH') {
       const stored = this.pendingTransaction(txPath[1]!);
       if (body.commit) {
-        // Apply all or nothing, like Appwrite.
+        // Atomic, like Appwrite: restore the snapshot if any operation fails.
         const snapshot = new Map([...this.tables].map(([k, v]) => [k, new Map(v)]));
         try {
           for (const operation of stored.operations) this.writeRow(operation);
@@ -514,7 +489,7 @@ export class FakeAppwrite {
     return stored;
   }
 
-  /** Writes now, or stages the operation in a transaction and answers with the staged row. */
+  /** Inside a transaction, stages the operation and returns the would-be row. */
   private apply(operation: Operation, transactionId: string | undefined): Models.Row | undefined {
     if (!transactionId) return this.writeRow(operation);
     const stored = this.pendingTransaction(transactionId);

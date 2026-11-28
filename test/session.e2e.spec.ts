@@ -193,7 +193,7 @@ describe('AppwriteSessionService', () => {
     const res = await request(server()).post('/auth/logout').set('Cookie', cookie).expect(204);
     expect(sessionCookie(res)).toMatch(/Max-Age=0/);
     await request(server()).get('/auth/me').set('Cookie', cookie).expect(401);
-    // Signing out twice is fine.
+    // Idempotent, with or without a session.
     await request(server()).post('/auth/logout').set('Cookie', cookie).expect(204);
     await request(server()).post('/auth/logout').expect(204);
   });

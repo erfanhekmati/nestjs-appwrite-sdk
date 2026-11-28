@@ -1,44 +1,32 @@
 import type { Client } from 'node-appwrite';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
 
-/** One call to Appwrite, as passed to the `instrument` hook. */
 export interface AppwriteCallInfo {
   connection: string;
   method: string;
-  /** URL path, such as `/v1/tablesdb/main/tables/notes/rows`. No query string, no headers. */
+  /** Path only. Query strings and headers are withheld so traces carry no secrets. */
   path: string;
-  /** 1 for the first try, 2 for the first retry, and so on. */
+  /** 1-based; retries increment it. */
   attempt: number;
 }
 
-/**
- * Wraps every call to Appwrite, for tracing or metrics. Call `run()` once and
- * return its result (or let its error through).
- *
- * @example
- * instrument: (call, run) =>
- *   tracer.startActiveSpan(`appwrite ${call.method}`, async (span) => {
- *     span.setAttribute('url.path', call.path);
- *     try { return await run(); } finally { span.end(); }
- *   }),
- */
+/** Wraps each Appwrite call (and each retry). Must call `run()` exactly once. */
 export type AppwriteInstrumentation = <T>(
   call: AppwriteCallInfo,
   run: () => Promise<T>,
 ) => Promise<T>;
 
 export interface AppwriteRetryOptions {
-  /** Retries after the first try. Defaults to 2. */
+  /** Retries after the first attempt. Defaults to 2. */
   attempts?: number;
-  /** Delay before the first retry, in ms. Doubles each time, with jitter. Defaults to 100. */
+  /** Base backoff in ms, doubled per retry with full jitter. Defaults to 100. */
   minDelay?: number;
-  /** Longest delay, in ms. Defaults to 2000. */
+  /** Defaults to 2000. */
   maxDelay?: number;
 }
 
 export type ResolvedRetryOptions = Required<AppwriteRetryOptions>;
 
-/** Calls that can be repeated without changing anything twice. */
 const IDEMPOTENT = new Set(['GET', 'HEAD']);
 const RETRYABLE_STATUS = new Set([0, 429, 500, 502, 503, 504]);
 
@@ -64,19 +52,18 @@ export function resolveRetryOptions(
   return resolved;
 }
 
-/** Whether a failed call is worth trying again: rate limits, Appwrite outages and network errors. */
+/** Rate limits, upstream 5xx and network failures. */
 export function isRetryableError(error: unknown): boolean {
   if (isAppwriteException(error)) return RETRYABLE_STATUS.has(error.code);
-  // fetch() fails with a TypeError when the connection itself fails.
+  // fetch() rejects with TypeError on connection failures.
   return error instanceof TypeError;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Makes a client retry failed reads and report every call to `instrument`.
- * Writes are never retried, since Appwrite might have applied them before
- * the error.
+ * Patches `call`/`redirect` on one client instance. Only GET and HEAD are
+ * retried: a failed write may still have been applied.
  */
 export function addResilience(
   client: Client,

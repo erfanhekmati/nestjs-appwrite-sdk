@@ -6,25 +6,19 @@ import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
 import { listAll } from '../pagination.js';
 import { UserCache } from './user-cache.js';
 
-/** Who sent a request, as verified by Appwrite. */
+/** The verified caller of a request. */
 export interface AppwriteAuthContext<
   Preferences extends Models.Preferences = Models.DefaultPreferences,
 > {
   user: Models.User<Preferences>;
-  /** A client acting as this user. Create services from it: `new TablesDB(auth.client)`. */
+  /** Acts as this user, so Appwrite applies their permissions. */
   client: Client;
   credentials: AppwriteCredentials;
-  /**
-   * All of the user's team memberships, loaded on first call (every page of
-   * them) and then kept for this request.
-   */
+  /** All pages of the user's memberships, fetched lazily and memoised per request. */
   memberships(): Promise<Models.Membership[]>;
 }
 
-/**
- * Verifies end-user credentials with Appwrite. `AppwriteAuthGuard` uses it,
- * and it can be injected to do the same in code that is not a route.
- */
+/** Verifies end-user credentials against Appwrite. Backs `AppwriteAuthGuard`. */
 export class AppwriteAuthService {
   private readonly cache: UserCache;
 
@@ -34,21 +28,15 @@ export class AppwriteAuthService {
   }
 
   /**
-   * Verifies the credentials on a request.
-   *
-   * @returns the auth context, or `null` when the request has no Appwrite credentials
-   * @throws UnauthorizedException when the credentials are invalid or expired
+   * @returns `null` when the request carries no credentials
+   * @throws UnauthorizedException when they are invalid or expired
    */
   async authenticate(request: RequestLike): Promise<AppwriteAuthContext | null> {
     const credentials = this.clients.getCredentials(request);
     return credentials ? this.verify(credentials) : null;
   }
 
-  /**
-   * Verifies credentials by asking Appwrite for the account they belong to.
-   *
-   * @throws UnauthorizedException when Appwrite rejects them
-   */
+  /** @throws UnauthorizedException when Appwrite rejects the credentials */
   async verify(credentials: AppwriteCredentials): Promise<AppwriteAuthContext> {
     const client = this.clients.createClientForCredentials(credentials);
     let user = this.cache.get(credentials);
@@ -67,20 +55,12 @@ export class AppwriteAuthService {
     return createAuthContext(user, client, credentials);
   }
 
-  /**
-   * Forgets a cached session, for example right after signing the user out.
-   *
-   * This only clears the cache of this process. Other instances of the app
-   * keep trusting the session until their entry expires (`auth.cacheTtl`).
-   */
+  /** Evicts from this process's cache only; other instances wait out `auth.cacheTtl`. */
   forget(credentials: AppwriteCredentials): void {
     this.cache.delete(credentials);
   }
 
-  /**
-   * Creates a JWT for a user with the API key. Since node-appwrite 28 a
-   * server can no longer create one with `account.createJWT()`.
-   */
+  /** Uses the API key: server SDKs dropped `account.createJWT()` in node-appwrite 28. */
   createJwt(
     userId: string,
     options: { sessionId?: string; duration?: number } = {},
@@ -89,9 +69,8 @@ export class AppwriteAuthService {
   }
 
   /**
-   * Signs every user of the project out of every session and JWT
-   * (Appwrite 2.7+). API keys keep working. Also clears the user cache of
-   * this process; other instances keep cached users until `auth.cacheTtl` ends.
+   * Revokes every session and JWT in the project (Appwrite 2.7+). API keys are
+   * unaffected. Clears this process's cache only.
    */
   async signOutAllUsers(): Promise<void> {
     await new Project(this.clients.createAdminClient()).deleteSessions();
@@ -122,7 +101,7 @@ export function createAuthContext<
   };
 }
 
-/** Lists every membership of the user a client acts as (Appwrite returns 25 per request by default). */
+/** Appwrite pages memberships 25 at a time by default, so a single call can miss teams. */
 function listAllMemberships(client: Client): Promise<Models.Membership[]> {
   const account = new Account(client);
   return listAll((paging) => account.listMemberships({ queries: paging, total: false }), {

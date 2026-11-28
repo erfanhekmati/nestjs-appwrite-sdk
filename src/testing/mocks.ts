@@ -2,7 +2,7 @@ import type { Models } from 'node-appwrite';
 
 const EPOCH = '2026-01-01T00:00:00.000+00:00';
 
-/** A complete `Models.User` with test defaults, overridden by `overrides`. */
+/** A fully populated `Models.User`. */
 export function createMockUser<Preferences extends Models.Preferences = Models.DefaultPreferences>(
   overrides: Partial<Models.User<Preferences>> = {},
 ): Models.User<Preferences> {
@@ -27,7 +27,7 @@ export function createMockUser<Preferences extends Models.Preferences = Models.D
   };
 }
 
-/** A complete, confirmed `Models.Membership` with test defaults. */
+/** A fully populated, confirmed `Models.Membership`. */
 export function createMockMembership(
   overrides: Partial<Models.Membership> = {},
 ): Models.Membership {

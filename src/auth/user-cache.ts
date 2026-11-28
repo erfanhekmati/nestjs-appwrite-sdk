@@ -2,11 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Models } from 'node-appwrite';
 import type { AppwriteCredentials } from '../client/request-credentials.js';
 
-/**
- * Remembers verified users for a short time so a busy API does not ask
- * Appwrite about the same session on every request. Keys are hashes of the
- * credentials, never the secrets themselves.
- */
+/** TTL cache of verified users, keyed by a hash of the credentials, never the secret. */
 export class UserCache {
   private readonly entries = new Map<string, { user: Models.User; expiresAt: number }>();
 

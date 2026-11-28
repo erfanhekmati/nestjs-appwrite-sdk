@@ -14,7 +14,7 @@ import {
 
 const require = createRequire(import.meta.url);
 
-/** A storage whose client records what it would send instead of sending it. */
+/** Captures outgoing calls instead of sending them. */
 function recordingStorage(ClientClass: typeof Client, StorageClass: typeof Storage) {
   const client = new ClientClass()
     .setEndpoint('http://appwrite.test/v1')
@@ -41,7 +41,7 @@ describe('uploadFile', () => {
       const { storage, call } = recordingStorage(ClientClass, StorageClass);
       await uploadFile(storage, 'docs', file, { fileId: 'f1', permissions: ['read("any")'] });
       const payload = call.mock.calls[0]![3] as Record<string, unknown>;
-      // The SDK turns a recognised InputFile into a File; an unrecognised one would be sent as JSON.
+      // A recognised InputFile becomes a File; an unrecognised one is sent as JSON.
       expect(payload.file).toBeInstanceOf(Blob);
       expect((payload.file as File).name).toBe('passwd.txt');
       expect(payload).toMatchObject({ fileId: 'f1', permissions: ['read("any")'] });

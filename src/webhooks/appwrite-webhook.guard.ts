@@ -18,18 +18,16 @@ import { type RequestLike, readHeader } from '../client/request-credentials.js';
 const WEBHOOK_KEY = 'nestjs-appwrite-sdk:webhook';
 const WEBHOOK_EVENT = Symbol.for('nestjs-appwrite-sdk:webhook-event');
 
-/** A verified webhook delivery. */
+/** A delivery whose signature has been verified. */
 export interface AppwriteWebhookEvent<Payload = Record<string, unknown>> {
-  /** ID of the webhook (`X-Appwrite-Webhook-Id`). */
   webhookId: string;
-  /** Name of the webhook (`X-Appwrite-Webhook-Name`). */
   webhookName: string;
-  /** Events that triggered this delivery, such as `databases.main.tables.notes.rows.*.create`. */
+  /** E.g. `databases.main.tables.notes.rows.*.create`. */
   events: string[];
   projectId: string;
-  /** User who triggered it, or `undefined` for API keys and guests. */
+  /** `undefined` when an API key or a guest triggered the event. */
   userId?: string;
-  /** The parsed JSON body: the resource the event is about. */
+  /** The parsed body. Not validated: treat it as input. */
   payload: Payload;
 }
 
@@ -45,13 +43,10 @@ type WebhookRequest = RequestLike & {
 };
 
 /**
- * Accepts the route only for requests that Appwrite signed with the webhook's
- * signature key (HMAC-SHA1 of the webhook URL followed by the raw body).
- * Use it through `@AppwriteWebhook()`.
+ * Verifies Appwrite's HMAC-SHA1 signature over the configured URL plus the raw
+ * body. Apply via `@AppwriteWebhook()`.
  *
- * Appwrite sends no timestamp, so a captured delivery can be replayed. Make
- * handlers idempotent, for example by remembering the payload's `$id` and
- * `$updatedAt`.
+ * Deliveries carry no timestamp and can be replayed, so handlers must be idempotent.
  */
 @Injectable()
 export class AppwriteWebhookGuard implements CanActivate {
@@ -123,7 +118,7 @@ export class AppwriteWebhookGuard implements CanActivate {
   }
 }
 
-/** Computes Appwrite's webhook signature: base64 HMAC-SHA1 of the URL followed by the body. */
+/** Base64 HMAC-SHA1 of `url + body`, as Appwrite computes it. Useful in tests. */
 export function signAppwriteWebhook(
   url: string,
   body: Buffer | string,
@@ -146,16 +141,8 @@ function verify(url: string, body: Buffer | string, key: string, signature: stri
 }
 
 /**
- * Marks a route as the receiver of an Appwrite webhook configured in the
- * `webhooks` option: the route skips `AppwriteAuthGuard` and accepts only
- * requests signed with that webhook's key.
- *
- * @example
- * AppwriteModule.forRoot({ ..., webhooks: { rows: { url: 'https://api.example.com/hooks/rows', signatureKey: env.KEY } } })
- *
- * @Post('hooks/rows')
- * @AppwriteWebhook('rows')
- * onRow(@WebhookEvent() event: AppwriteWebhookEvent<Note>) {}
+ * Receives the webhook named in the `webhooks` option. The route bypasses
+ * `AppwriteAuthGuard` and accepts only correctly signed requests.
  */
 export function AppwriteWebhook(
   name = 'default',
@@ -168,7 +155,6 @@ export function AppwriteWebhook(
   );
 }
 
-/** The verified webhook delivery on an `@AppwriteWebhook()` route. */
 export const WebhookEvent: () => ParameterDecorator = createParamDecorator(
   (_: unknown, ctx: ExecutionContext) => {
     const event = ctx.switchToHttp().getRequest<WebhookRequest>()[WEBHOOK_EVENT];

@@ -25,89 +25,64 @@ import {
 
 export interface AppwriteAuthOptions {
   /**
-   * How long, in milliseconds, a verified session or JWT is trusted before
-   * Appwrite is asked again. `0` (the default) checks every request.
-   *
-   * A cached user stays signed in for up to this long after their session is
-   * deleted or they are blocked, so keep it short.
+   * Milliseconds a verified session or JWT is trusted before Appwrite is asked
+   * again. Revoked sessions and blocked users keep access for up to this long.
+   * Defaults to 0 (verify every request).
    */
   cacheTtl?: number;
-  /** Most entries the user cache holds. Defaults to 1000. */
+  /** Defaults to 1000. */
   cacheMaxEntries?: number;
 }
 
 export interface AppwriteModuleOptions {
-  /** API endpoint, for example `https://fra.cloud.appwrite.io/v1`. */
+  /** Including `/v1`, e.g. `https://fra.cloud.appwrite.io/v1`. */
   endpoint: string;
-  /** Project ID. */
   projectId: string;
-  /**
-   * Server API key. Required for the admin client and for every service that
-   * acts with the project's own rights (Users, TablesDB with bulk writes, and so on).
-   * Keep it in the environment, never in code.
-   */
+  /** Required for the admin client, `forFeature()` services, sign-in and JWTs. */
   apiKey?: string;
-  /** Accept a self-signed TLS certificate (self-hosted development only). */
+  /** Accept a self-signed TLS certificate. Self-hosted development only. */
   selfSigned?: boolean;
-  /** Locale sent with every request, for example `en-US`. */
   locale?: string;
   /**
-   * Session cookie to read. Defaults to `a_session_<projectId>`.
-   * Pass `false` when the app never authenticates with cookies, so a
-   * browser's cookie can never sign a request in.
+   * Defaults to `a_session_<projectId>`. `false` disables cookie sessions
+   * entirely, for APIs that only take credentials in headers.
    */
   sessionCookieName?: string | false;
-  /** How `AppwriteSessionService` sets cookies. */
   cookie?: AppwriteCookieOptions;
   /**
-   * Limits failed sign-ins through `AppwriteSessionService`, per IP address
-   * and account (Appwrite does not rate-limit requests made with an API key).
-   * Defaults to 10 failures per 15 minutes. `false` turns it off.
+   * Failed sign-ins allowed per IP and account. Appwrite does not rate-limit
+   * API-key requests, so server-side sign-in has to. Defaults to 10 per 15 minutes.
    */
   signInLimit?: SignInLimitOptions | false;
   /**
-   * Forward `request.ip` to Appwrite on per-request admin clients.
-   *
-   * Turn on only when the app's HTTP adapter is set up to trust its proxy
-   * (for example Express `app.set('trust proxy', ...)`), because otherwise
-   * callers can choose their own IP address. Defaults to `false`.
+   * Forward `request.ip` on admin clients. Enable only when the HTTP adapter
+   * trusts its proxy; otherwise clients choose their own IP. Defaults to `false`.
    */
   trustProxy?: boolean;
   auth?: AppwriteAuthOptions;
   /**
-   * Cross-site request forgery protection for cookie sessions, on by default.
-   *
-   * A POST, PUT, PATCH or DELETE that is authenticated by the session cookie
-   * and comes from another origin is rejected with `403`. Sessions and JWTs
-   * sent in headers are not affected, since a browser never adds those on
-   * its own. Pass `false` to turn the check off.
+   * Rejects cross-origin POST/PUT/PATCH/DELETE requests authenticated by the
+   * session cookie. Header credentials are unaffected. On by default.
    */
   csrf?: AppwriteCsrfOptions | false;
   /**
-   * Webhooks this app receives, by name, for `@AppwriteWebhook(name)`.
-   * `url` must be exactly the URL configured in Appwrite, since it is part of
-   * the signature. Give several keys while rotating one.
+   * Webhooks received by this app, keyed by the name used in `@AppwriteWebhook()`.
+   * `url` must match the one configured in Appwrite exactly: it is signed.
+   * Pass several keys during rotation.
    */
   webhooks?: Record<string, { url: string; signatureKey: string | string[] }>;
-  /**
-   * Retry reads (GET) that fail with 429, 5xx or a network error, with
-   * exponential backoff. Writes are never retried. Off by default; `true`
-   * uses 2 retries.
-   */
+  /** Retries idempotent reads on 429, 5xx and network errors. Off by default. */
   retry?: AppwriteRetryOptions | boolean;
-  /** Wraps every call to Appwrite, for tracing and metrics. */
+  /** Wraps every Appwrite call, for tracing and metrics. */
   instrument?: AppwriteInstrumentation;
 }
 
 export interface AppwriteCsrfOptions {
-  /**
-   * Origins allowed to send the session cookie with state-changing requests,
-   * such as `https://app.example.com` for a frontend on another origin.
-   */
+  /** Origins allowed to send the session cookie cross-origin, e.g. your own frontend. */
   trustedOrigins?: string[];
 }
 
-/** Options after validation, with defaults filled in. */
+/** Validated options with defaults applied. */
 export interface ResolvedAppwriteOptions extends Omit<
   AppwriteModuleOptions,
   | 'sessionCookieName'
@@ -130,7 +105,7 @@ export interface ResolvedAppwriteOptions extends Omit<
 }
 
 export interface AppwriteConnectionOptions {
-  /** Name of this connection. Omit it for the default connection. */
+  /** Omit for the default connection. */
   connection?: string;
 }
 
@@ -206,7 +181,7 @@ export function resolveAppwriteOptions(
     try {
       origin = new URL(value).origin;
     } catch {
-      // Reported below.
+      // Fall through to the error below.
     }
     if (!origin || origin === 'null') {
       throw new Error(
@@ -222,7 +197,7 @@ export function resolveAppwriteOptions(
     try {
       webhookUrl = new URL(webhook?.url);
     } catch {
-      // Reported below.
+      // Fall through to the error below.
     }
     if (!webhookUrl || (webhookUrl.protocol !== 'https:' && webhookUrl.protocol !== 'http:')) {
       throw new Error(
@@ -258,9 +233,8 @@ export function resolveAppwriteOptions(
 }
 
 /**
- * Keeps the API key and webhook keys out of `console.log()`, `util.inspect()`
- * and `JSON.stringify()` of the options, which are easy to log by accident.
- * The values themselves stay readable.
+ * Redacts the API key and webhook keys from `util.inspect()` and `JSON.stringify()`
+ * so logging the options can't leak them. Property access is unaffected.
  */
 function hideSecrets(options: ResolvedAppwriteOptions): ResolvedAppwriteOptions {
   const redacted = () => ({
@@ -283,7 +257,7 @@ function hideSecrets(options: ResolvedAppwriteOptions): ResolvedAppwriteOptions 
 function isPrivateHost(hostname: string): boolean {
   const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
   if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
-  // Single-label names such as `appwrite` are container or service names on a private network.
+  // Single-label hosts (`appwrite`) are Docker/Kubernetes service names.
   if (!host.includes('.') && !host.includes(':')) return true;
   if (/\.(local|internal|lan|home\.arpa)$/.test(host)) return true;
   const ipv4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
@@ -295,10 +269,7 @@ function isPrivateHost(hostname: string): boolean {
   return /^f[cd][0-9a-f]{2}:/.test(host);
 }
 
-/**
- * Settings that weaken the connection to Appwrite, worded for a startup
- * warning. Empty when there are none.
- */
+/** Startup warnings for settings that weaken transport security. */
 export function insecureTransportWarnings(
   options: ResolvedAppwriteOptions,
   env: string | undefined = process.env.NODE_ENV,

@@ -1,11 +1,9 @@
 import type { ExecutionContext } from '@nestjs/common';
 import type { RequestHeaders, RequestLike } from '../client/request-credentials.js';
 
-/** Where the guard reads credentials and stores the auth context for one execution context. */
 export interface RequestTarget {
-  /** What credentials are read from. */
   request: RequestLike;
-  /** Object the auth context is stored on: the HTTP request, or the socket. */
+  /** Where the auth context is stored: the request, or the socket for WebSockets. */
   holder: object;
   transport: 'http' | 'graphql' | 'ws';
 }
@@ -19,15 +17,8 @@ interface SocketLike {
 }
 
 /**
- * Finds the incoming request behind an execution context:
- *
- * - HTTP: the request.
- * - GraphQL (`@nestjs/graphql` with Express or Fastify): `context.req`,
- *   `context.request` or `context.reply.request`.
- * - WebSocket: the handshake of a Socket.IO socket, or the upgrade request
- *   of a `ws` socket when it is kept on `socket.request` or `socket.upgradeReq`.
- *
- * Returns `null` for anything else, such as microservices or GraphQL subscriptions.
+ * Resolves the underlying request without depending on `@nestjs/graphql` or
+ * `@nestjs/websockets`. `null` for microservices and GraphQL subscriptions.
  */
 export function requestFromContext(context: ExecutionContext): RequestTarget | null {
   const type = context.getType<string>();
@@ -51,8 +42,8 @@ export function requestFromContext(context: ExecutionContext): RequestTarget | n
     if (!socket) return null;
     if (socket.handshake?.headers) {
       return {
-        // An upgrade is a cross-origin risk like a form post (cross-site WebSocket
-        // hijacking), so it is checked as an unsafe method.
+        // Treated as an unsafe method so the CSRF check covers cross-site
+        // WebSocket hijacking.
         request: {
           headers: socket.handshake.headers,
           method: 'WEBSOCKET',

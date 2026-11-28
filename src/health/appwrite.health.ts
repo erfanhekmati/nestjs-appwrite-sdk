@@ -5,31 +5,17 @@ import { DEFAULT_CONNECTION, getAppwriteClientFactoryToken } from '../appwrite.c
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 
 export interface AppwritePingCheckOptions {
-  /** Connection to check. Defaults to the default connection. */
   connection?: string;
   /**
-   * Put the real error message in a failed result. Defaults to `false`, since
-   * health endpoints are often public and the message can name internal
-   * hosts or ports. The real error is logged on the server either way.
+   * Include the underlying error message in the result. Off by default because
+   * health endpoints are often public; the error is always logged.
    */
   exposeError?: boolean;
 }
 
 const PING_FAILED = 'Appwrite did not answer the ping';
 
-/**
- * Terminus health indicator that calls Appwrite's `/ping` endpoint, which
- * needs no API key.
- *
- * @example
- * ```ts
- * @Get('health')
- * @HealthCheck()
- * check() {
- *   return this.health.check([() => this.appwrite.pingCheck('appwrite').withTimeout('2s')]);
- * }
- * ```
- */
+/** Terminus indicator backed by Appwrite's `/ping`, which needs no API key. */
 @Injectable()
 export class AppwriteHealthIndicator {
   private readonly logger = new Logger('AppwriteHealthIndicator');
@@ -39,10 +25,7 @@ export class AppwriteHealthIndicator {
     private readonly moduleRef: ModuleRef,
   ) {}
 
-  /**
-   * Returns a Terminus attempt, so it can be configured further with
-   * `.withTimeout()`, `.cacheFor()` or `.degradedAfter()`.
-   */
+  /** Returns a Terminus attempt, so `.withTimeout()` and friends still apply. */
   pingCheck<const TKey extends string = 'appwrite'>(
     key: TKey = 'appwrite' as TKey,
     options: AppwritePingCheckOptions = {},
@@ -69,7 +52,7 @@ export class AppwriteHealthIndicator {
   }
 }
 
-/** Provides `AppwriteHealthIndicator` and re-exports `TerminusModule` (for `HealthCheckService`). */
+/** Re-exports `TerminusModule` so `HealthCheckService` is injectable alongside. */
 @Module({
   imports: [TerminusModule],
   providers: [AppwriteHealthIndicator],
