@@ -51,19 +51,23 @@ export class AppModule {}
 ```
 
 The module is global; register it once. Options are checked at startup, so a missing endpoint or
-project ID stops the app from booting instead of failing on the first request.
+project ID stops the app from booting instead of failing on the first request. The module also
+logs a warning at startup when the endpoint uses plain `http` on a public host, or when
+`selfSigned` is on with `NODE_ENV=production`.
 
-| Option                 | Default                 | Description                                                                           |
-| ---------------------- | ----------------------- | ------------------------------------------------------------------------------------- |
-| `endpoint`             | required                | API endpoint, including `/v1`.                                                        |
-| `projectId`            | required                | Project ID.                                                                           |
-| `apiKey`               | —                       | Server API key. Needed for the admin client and for services that act as the project. |
-| `selfSigned`           | `false`                 | Accept a self-signed certificate (self-hosted development).                           |
-| `locale`               | —                       | Locale sent with every request.                                                       |
-| `sessionCookieName`    | `a_session_<projectId>` | Cookie that holds the session secret.                                                 |
-| `trustProxy`           | `false`                 | Forward `req.ip` to Appwrite. Only turn on when your adapter trusts its proxy.        |
-| `auth.cacheTtl`        | `0`                     | Milliseconds to trust a verified session before asking Appwrite again.                |
-| `auth.cacheMaxEntries` | `1000`                  | Size of that cache.                                                                   |
+| Option                 | Default                 | Description                                                                             |
+| ---------------------- | ----------------------- | --------------------------------------------------------------------------------------- |
+| `endpoint`             | required                | API endpoint, including `/v1`.                                                          |
+| `projectId`            | required                | Project ID.                                                                             |
+| `apiKey`               | —                       | Server API key. Needed for the admin client and for services that act as the project.   |
+| `selfSigned`           | `false`                 | Accept a self-signed certificate (self-hosted development).                             |
+| `locale`               | —                       | Locale sent with every request.                                                         |
+| `sessionCookieName`    | `a_session_<projectId>` | Cookie that holds the session secret. `false` never reads a cookie.                     |
+| `csrf`                 | on                      | Rejects cross-origin writes signed in by the cookie. `false` turns it off.              |
+| `csrf.trustedOrigins`  | `[]`                    | Origins of your own frontends that may send the cookie, e.g. `https://app.example.com`. |
+| `trustProxy`           | `false`                 | Forward `req.ip` to Appwrite. Only turn on when your adapter trusts its proxy.          |
+| `auth.cacheTtl`        | `0`                     | Milliseconds to trust a verified session before asking Appwrite again.                  |
+| `auth.cacheMaxEntries` | `1000`                  | Size of that cache.                                                                     |
 
 ## Inject SDK services
 
@@ -176,6 +180,11 @@ export class NotesController {
 }
 ```
 
+`@RequireLabels()`, `@RequireTeam()` and `@RequireVerifiedEmail()` always apply, whether they are
+on the handler or the class. A route with any of them needs a signed-in user who meets them, even
+when the route or its class is also `@Public()` or `@OptionalAuth()`. Put routes that must stay
+open in a controller without requirements.
+
 `AppwriteAuthService` covers the rest:
 
 - `authenticate(req)` and `verify(credentials)` do the guard's checks anywhere in your code.
@@ -186,12 +195,50 @@ export class NotesController {
 The guard handles HTTP only, and it denies WebSocket and microservice contexts unless the route is
 `@Public()`. It uses the default connection.
 
+### Cookie sessions and CSRF
+
+A browser sends cookies with requests that other sites start, so a session cookie alone does not
+prove the user meant to send a request. When credentials come from the session cookie, POST, PUT,
+PATCH and DELETE requests from another origin get `403`. The check reads `Sec-Fetch-Site`, which
+all current browsers send, and falls back to comparing `Origin` with `Host`. Sessions and JWTs in
+headers are not checked, because a browser never adds those by itself.
+
+- A frontend on another origin that sends the cookie on purpose goes in `csrf.trustedOrigins`.
+- An API that only takes tokens in headers should set `sessionCookieName: false`.
+- Set the cookie yourself with `HttpOnly`, `Secure` and `SameSite=Lax` (or `Strict`) as well.
+- Keep GET routes free of side effects, since the check leaves them alone.
+
+### Rate limiting
+
+Every request with credentials makes one call to Appwrite, including requests with made-up
+tokens. Add [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting) and register
+its guard before this one, so floods are stopped before they reach Appwrite:
+
+```ts
+providers: [
+  { provide: APP_GUARD, useClass: ThrottlerGuard },
+  { provide: APP_GUARD, useClass: AppwriteAuthGuard },
+],
+```
+
+### Caching verified users
+
+`auth.cacheTtl` saves the call to Appwrite for a user it has already verified. While an entry is
+fresh, a user whose session was deleted, who was blocked, or who lost a label keeps the access they
+had. The cache lives in each process: `forget()` and `signOutAllUsers()` clear it only in the
+process that calls them. Keep the TTL to a few seconds, and leave it at `0` where losing access must
+take effect at once.
+
 ## Errors
 
 `AppwriteExceptionFilter` answers an `AppwriteException` with its own 4xx status and message, for
 example `404` with `"appwriteType": "row_not_found"`, instead of a 500. A 5xx from Appwrite, or no
 response at all, becomes `502 Bad Gateway` with a generic message, so internal details don't reach
-clients. Use `toHttpException(error)` and `isAppwriteException(error)` to do the same yourself.
+clients. The same goes for errors that come from the server's own setup, such as an API key that
+is missing a scope or has expired (`general_unauthorized_scope`, `project_key_expired`, and the
+others in `APPWRITE_SERVER_SETUP_ERROR_TYPES`). Their messages name the key's role and scopes, and
+a `401` would tell a frontend to sign the user out. Use `toHttpException(error)` and
+`isAppwriteException(error)` to do the same yourself.
 
 ## Health check
 
@@ -218,7 +265,9 @@ class HealthController {
 export class HealthModule {}
 ```
 
-The check calls Appwrite's `/ping`, which needs no API key.
+The check calls Appwrite's `/ping`, which needs no API key. When it fails, the response says
+"Appwrite did not answer the ping", and the real error goes to the server log, because health
+endpoints are often public. Pass `{ exposeError: true }` to put the real message in the response.
 
 ## Several projects
 

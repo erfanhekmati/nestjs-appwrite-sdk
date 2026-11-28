@@ -2,6 +2,7 @@ export { AppwriteModule } from './appwrite.module.js';
 export {
   type AppwriteAuthOptions,
   type AppwriteConnectionOptions,
+  type AppwriteCsrfOptions,
   type AppwriteModuleAsyncOptions,
   type AppwriteModuleOptions,
   type AppwriteOptionsFactory,
@@ -25,11 +26,14 @@ export {
 } from './appwrite.decorators.js';
 
 export { AppwriteClientFactory } from './client/appwrite-client.factory.js';
+export { isCrossOriginRequest } from './client/cross-origin.js';
 export {
   type AppwriteCredentials,
+  type CredentialSource,
   type RequestHeaders,
   type RequestLike,
   extractCredentials,
+  findCredentials,
   readCookie,
 } from './client/request-credentials.js';
 
@@ -55,6 +59,7 @@ export {
 
 export { AppwriteExceptionFilter } from './errors/appwrite-exception.filter.js';
 export {
+  APPWRITE_SERVER_SETUP_ERROR_TYPES,
   type AppwriteExceptionLike,
   type ToHttpExceptionOptions,
   isAppwriteException,

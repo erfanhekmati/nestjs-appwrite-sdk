@@ -34,8 +34,12 @@ export interface AppwriteModuleOptions {
   selfSigned?: boolean;
   /** Locale sent with every request, for example `en-US`. */
   locale?: string;
-  /** Session cookie to read. Defaults to `a_session_<projectId>`. */
-  sessionCookieName?: string;
+  /**
+   * Session cookie to read. Defaults to `a_session_<projectId>`.
+   * Pass `false` when the app never authenticates with cookies, so a
+   * browser's cookie can never sign a request in.
+   */
+  sessionCookieName?: string | false;
   /**
    * Forward `request.ip` to Appwrite on per-request admin clients.
    *
@@ -45,16 +49,34 @@ export interface AppwriteModuleOptions {
    */
   trustProxy?: boolean;
   auth?: AppwriteAuthOptions;
+  /**
+   * Cross-site request forgery protection for cookie sessions, on by default.
+   *
+   * A POST, PUT, PATCH or DELETE that is authenticated by the session cookie
+   * and comes from another origin is rejected with `403`. Sessions and JWTs
+   * sent in headers are not affected, since a browser never adds those on
+   * its own. Pass `false` to turn the check off.
+   */
+  csrf?: AppwriteCsrfOptions | false;
+}
+
+export interface AppwriteCsrfOptions {
+  /**
+   * Origins allowed to send the session cookie with state-changing requests,
+   * such as `https://app.example.com` for a frontend on another origin.
+   */
+  trustedOrigins?: string[];
 }
 
 /** Options after validation, with defaults filled in. */
 export interface ResolvedAppwriteOptions extends Omit<
   AppwriteModuleOptions,
-  'sessionCookieName' | 'trustProxy' | 'auth'
+  'sessionCookieName' | 'trustProxy' | 'auth' | 'csrf'
 > {
-  sessionCookieName: string;
+  sessionCookieName: string | false;
   trustProxy: boolean;
   auth: Required<AppwriteAuthOptions>;
+  csrf: { enabled: boolean; trustedOrigins: ReadonlySet<string> };
 }
 
 export interface AppwriteConnectionOptions {
@@ -118,12 +140,78 @@ export function resolveAppwriteOptions(
     throw new Error(`${where}: "auth.cacheMaxEntries" must be a positive integer.`);
   }
 
+  const sessionCookieName = options.sessionCookieName ?? `a_session_${projectId}`;
+  if (
+    sessionCookieName !== false &&
+    (typeof sessionCookieName !== 'string' || !sessionCookieName.trim())
+  ) {
+    throw new Error(`${where}: "sessionCookieName" must be a cookie name or false.`);
+  }
+
+  const csrf = options.csrf ?? {};
+  const trustedOrigins = new Set<string>();
+  for (const value of (csrf && csrf.trustedOrigins) || []) {
+    let origin: string | undefined;
+    try {
+      origin = new URL(value).origin;
+    } catch {
+      // Reported below.
+    }
+    if (!origin || origin === 'null') {
+      throw new Error(
+        `${where}: "csrf.trustedOrigins" takes origins such as https://app.example.com, not "${value}".`,
+      );
+    }
+    trustedOrigins.add(origin);
+  }
+
   return {
     ...options,
     endpoint: endpoint.replace(/\/+$/, ''),
     projectId,
-    sessionCookieName: options.sessionCookieName ?? `a_session_${projectId}`,
+    sessionCookieName,
     trustProxy: options.trustProxy ?? false,
     auth: { cacheTtl, cacheMaxEntries },
+    csrf: { enabled: csrf !== false, trustedOrigins },
   };
+}
+
+function isPrivateHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '::1') return true;
+  // Single-label names such as `appwrite` are container or service names on a private network.
+  if (!host.includes('.') && !host.includes(':')) return true;
+  if (/\.(local|internal|lan|home\.arpa)$/.test(host)) return true;
+  const ipv4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  if (ipv4) {
+    const a = Number(ipv4[1]);
+    const b = Number(ipv4[2]);
+    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+  return /^f[cd][0-9a-f]{2}:/.test(host);
+}
+
+/**
+ * Settings that weaken the connection to Appwrite, worded for a startup
+ * warning. Empty when there are none.
+ */
+export function insecureTransportWarnings(
+  options: ResolvedAppwriteOptions,
+  env: string | undefined = process.env.NODE_ENV,
+): string[] {
+  const warnings: string[] = [];
+  const url = new URL(options.endpoint);
+  if (url.protocol === 'http:' && !isPrivateHost(url.hostname)) {
+    warnings.push(
+      `"endpoint" uses plain http on a public host (${url.host}), so ${
+        options.apiKey ? 'the API key and ' : ''
+      }user sessions travel unencrypted. Use https.`,
+    );
+  }
+  if (options.selfSigned && env === 'production') {
+    warnings.push(
+      '"selfSigned" is on in production, so the TLS certificate of Appwrite is not checked.',
+    );
+  }
+  return warnings;
 }

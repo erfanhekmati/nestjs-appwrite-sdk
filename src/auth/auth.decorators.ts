@@ -17,7 +17,13 @@ export interface TeamRequirement {
   roles: string[];
 }
 
-/** Lets a route through `AppwriteAuthGuard` without checking credentials. */
+/**
+ * Lets a route through `AppwriteAuthGuard` without checking credentials.
+ *
+ * Ignored when the handler or its class also has `@RequireLabels()`,
+ * `@RequireTeam()` or `@RequireVerifiedEmail()`: those always need a
+ * signed-in user who meets them.
+ */
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_PUBLIC_KEY, true);
 
@@ -25,6 +31,8 @@ export const Public = (): MethodDecorator & ClassDecorator =>
  * Signs the user in when the request has valid credentials, and lets it
  * through as a guest when it has none or they are invalid.
  * `@CurrentUser()` is then `undefined` for guests.
+ *
+ * Like `@Public()`, it is ignored on routes with a requirement decorator.
  */
 export const OptionalAuth = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_OPTIONAL_AUTH_KEY, true);

@@ -1,12 +1,15 @@
 import { HttpException } from '@nestjs/common';
 import { AppwriteException } from 'node-appwrite';
 import { describe, expect, it } from 'vitest';
-import { resolveAppwriteOptions } from '../src/appwrite.options.js';
+import { insecureTransportWarnings, resolveAppwriteOptions } from '../src/appwrite.options.js';
 import { UserCache } from '../src/auth/user-cache.js';
 import {
+  APPWRITE_SERVER_SETUP_ERROR_TYPES,
   AppwriteClientFactory,
   extractCredentials,
+  findCredentials,
   isAppwriteException,
+  isCrossOriginRequest,
   readCookie,
   toHttpException,
 } from '../src/index.js';
@@ -37,6 +40,33 @@ describe('resolveAppwriteOptions', () => {
     [{ ...base, auth: { cacheMaxEntries: 0 } }, /cacheMaxEntries/],
   ])('rejects invalid options %#', (options, message) => {
     expect(() => resolveAppwriteOptions(options as never, 'main')).toThrow(message);
+  });
+
+  it('normalises trusted origins and rejects values that are not origins', () => {
+    const resolved = resolveAppwriteOptions(
+      { ...base, csrf: { trustedOrigins: ['https://App.Example.com/', 'http://localhost:3000'] } },
+      'default',
+    );
+    expect([...resolved.csrf.trustedOrigins]).toEqual([
+      'https://app.example.com',
+      'http://localhost:3000',
+    ]);
+    expect(resolved.csrf.enabled).toBe(true);
+    expect(() =>
+      resolveAppwriteOptions({ ...base, csrf: { trustedOrigins: ['app.example.com'] } }, 'default'),
+    ).toThrow(/trustedOrigins/);
+  });
+
+  it('turns CSRF protection and cookie sessions off on request', () => {
+    const resolved = resolveAppwriteOptions(
+      { ...base, csrf: false, sessionCookieName: false },
+      'default',
+    );
+    expect(resolved.csrf.enabled).toBe(false);
+    expect(resolved.sessionCookieName).toBe(false);
+    expect(() => resolveAppwriteOptions({ ...base, sessionCookieName: '' }, 'default')).toThrow(
+      /sessionCookieName/,
+    );
   });
 
   it('names the connection in errors', () => {
@@ -90,6 +120,105 @@ describe('extractCredentials', () => {
       type: 'session',
       secret: 'one',
     });
+  });
+});
+
+describe('findCredentials', () => {
+  it('says where the credentials came from', () => {
+    expect(findCredentials({ headers: { 'x-appwrite-session': 's' } }, 'c')?.source).toBe('header');
+    expect(findCredentials({ headers: { cookie: 'c=s' } }, 'c')?.source).toBe('cookie');
+  });
+
+  it('ignores cookies when the cookie name is false', () => {
+    expect(findCredentials({ headers: { cookie: 'c=s' } }, false)).toBeNull();
+    expect(extractCredentials({ headers: { cookie: 'c=s' } }, false)).toBeNull();
+  });
+});
+
+describe('isCrossOriginRequest', () => {
+  const none = new Set<string>();
+  const post = (headers: Record<string, string>) => ({ method: 'POST', headers });
+
+  it('never flags safe methods or requests without a method', () => {
+    expect(
+      isCrossOriginRequest({ method: 'GET', headers: { 'sec-fetch-site': 'cross-site' } }, none),
+    ).toBe(false);
+    expect(isCrossOriginRequest({ headers: { 'sec-fetch-site': 'cross-site' } }, none)).toBe(false);
+  });
+
+  it('trusts Sec-Fetch-Site first', () => {
+    expect(isCrossOriginRequest(post({ 'sec-fetch-site': 'same-origin' }), none)).toBe(false);
+    expect(isCrossOriginRequest(post({ 'sec-fetch-site': 'none' }), none)).toBe(false);
+    expect(isCrossOriginRequest(post({ 'sec-fetch-site': 'same-site' }), none)).toBe(true);
+    // A matching Origin does not overrule the browser's own verdict.
+    expect(
+      isCrossOriginRequest(
+        post({
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://api.example.com',
+          host: 'api.example.com',
+        }),
+        none,
+      ),
+    ).toBe(true);
+  });
+
+  it('falls back to comparing Origin with Host', () => {
+    expect(
+      isCrossOriginRequest(
+        post({ origin: 'https://api.example.com', host: 'api.example.com' }),
+        none,
+      ),
+    ).toBe(false);
+    expect(
+      isCrossOriginRequest(post({ origin: 'https://evil.example', host: 'api.example.com' }), none),
+    ).toBe(true);
+    expect(isCrossOriginRequest(post({ origin: 'null', host: 'api.example.com' }), none)).toBe(
+      true,
+    );
+    expect(isCrossOriginRequest(post({}), none)).toBe(false);
+  });
+
+  it('allows trusted origins', () => {
+    const trusted = new Set(['https://app.example.com']);
+    expect(
+      isCrossOriginRequest(
+        post({ 'sec-fetch-site': 'same-site', origin: 'https://app.example.com' }),
+        trusted,
+      ),
+    ).toBe(false);
+  });
+});
+
+describe('insecureTransportWarnings', () => {
+  const warn = (options: object, env?: string) =>
+    insecureTransportWarnings(resolveAppwriteOptions({ ...base, ...options }, 'default'), env);
+
+  it('warns about plain http on a public host', () => {
+    expect(warn({ endpoint: 'http://appwrite.example.com/v1', apiKey: 'k' })[0]).toMatch(
+      /API key and user sessions travel unencrypted/,
+    );
+  });
+
+  it('accepts plain http on local and private hosts', () => {
+    for (const endpoint of [
+      'http://localhost/v1',
+      'http://127.0.0.1:8080/v1',
+      'http://[::1]/v1',
+      'http://appwrite/v1',
+      'http://10.0.0.5/v1',
+      'http://192.168.1.2/v1',
+      'http://172.20.0.3/v1',
+      'http://appwrite.internal/v1',
+    ]) {
+      expect(warn({ endpoint }), endpoint).toEqual([]);
+    }
+    expect(warn({ endpoint: 'http://172.32.0.1/v1' })).toHaveLength(1);
+  });
+
+  it('warns about selfSigned only in production', () => {
+    expect(warn({ selfSigned: true }, 'development')).toEqual([]);
+    expect(warn({ selfSigned: true }, 'production')[0]).toMatch(/selfSigned/);
   });
 });
 
@@ -185,6 +314,16 @@ describe('toHttpException', () => {
       ).getStatus(),
     ).toBe(429);
   });
+
+  it.each([...APPWRITE_SERVER_SETUP_ERROR_TYPES])(
+    'treats %s as a server problem, not a client error',
+    (type) => {
+      const error = new AppwriteException('role: applications missing scopes', 401, type);
+      const http = toHttpException(error);
+      expect(http.getStatus()).toBe(502);
+      expect(JSON.stringify(http.getResponse())).not.toContain('scopes');
+    },
+  );
 
   it('can hide the Appwrite type', () => {
     const body = toHttpException(new AppwriteException('x', 409, 'row_already_exists'), {

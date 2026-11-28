@@ -1,5 +1,5 @@
 import { UnauthorizedException } from '@nestjs/common';
-import { Account, type Client, type Models, Project, Users } from 'node-appwrite';
+import { Account, type Client, type Models, Project, Query, Users } from 'node-appwrite';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 import type { AppwriteCredentials, RequestLike } from '../client/request-credentials.js';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
@@ -13,7 +13,10 @@ export interface AppwriteAuthContext<
   /** A client acting as this user. Create services from it: `new TablesDB(auth.client)`. */
   client: Client;
   credentials: AppwriteCredentials;
-  /** The user's team memberships, loaded on first call and then kept for this request. */
+  /**
+   * All of the user's team memberships, loaded on first call (every page of
+   * them) and then kept for this request.
+   */
   memberships(): Promise<Models.Membership[]>;
 }
 
@@ -63,7 +66,12 @@ export class AppwriteAuthService {
     return createAuthContext(user, client, credentials);
   }
 
-  /** Forgets a cached session, for example right after signing the user out. */
+  /**
+   * Forgets a cached session, for example right after signing the user out.
+   *
+   * This only clears the cache of this process. Other instances of the app
+   * keep trusting the session until their entry expires (`auth.cacheTtl`).
+   */
   forget(credentials: AppwriteCredentials): void {
     this.cache.delete(credentials);
   }
@@ -81,7 +89,8 @@ export class AppwriteAuthService {
 
   /**
    * Signs every user of the project out of every session and JWT
-   * (Appwrite 2.7+). API keys keep working. Also clears the local user cache.
+   * (Appwrite 2.7+). API keys keep working. Also clears the user cache of
+   * this process; other instances keep cached users until `auth.cacheTtl` ends.
    */
   async signOutAllUsers(): Promise<void> {
     await new Project(this.clients.createAdminClient()).deleteSessions();
@@ -95,8 +104,7 @@ export function createAuthContext<
   user: Models.User<Preferences>,
   client: Client,
   credentials: AppwriteCredentials,
-  loadMemberships: () => Promise<Models.Membership[]> = async () =>
-    (await new Account(client).listMemberships()).memberships,
+  loadMemberships: () => Promise<Models.Membership[]> = () => listAllMemberships(client),
 ): AppwriteAuthContext<Preferences> {
   let memberships: Promise<Models.Membership[]> | undefined;
   return {
@@ -111,4 +119,26 @@ export function createAuthContext<
       return memberships;
     },
   };
+}
+
+const MEMBERSHIPS_PAGE_SIZE = 100;
+
+/**
+ * Lists every membership of the user a client acts as. Appwrite returns 25
+ * per request by default, so a single call can miss teams.
+ */
+async function listAllMemberships(client: Client): Promise<Models.Membership[]> {
+  const account = new Account(client);
+  const all: Models.Membership[] = [];
+  for (;;) {
+    const last = all.at(-1);
+    const queries = [Query.limit(MEMBERSHIPS_PAGE_SIZE)];
+    if (last) queries.push(Query.cursorAfter(last.$id));
+    const { memberships } = await account.listMemberships({ queries, total: false });
+    all.push(...memberships);
+    // Also stop when a page brings nothing new, so a server that ignores the cursor cannot loop forever.
+    if (memberships.length < MEMBERSHIPS_PAGE_SIZE || memberships.at(-1)?.$id === last?.$id) {
+      return all;
+    }
+  }
 }

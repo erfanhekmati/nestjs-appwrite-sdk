@@ -1,9 +1,11 @@
+import { ForbiddenException } from '@nestjs/common';
 import { Client } from 'node-appwrite';
 import type { ResolvedAppwriteOptions } from '../appwrite.options.js';
+import { isCrossOriginRequest } from './cross-origin.js';
 import {
   type AppwriteCredentials,
   type RequestLike,
-  extractCredentials,
+  findCredentials,
 } from './request-credentials.js';
 
 /**
@@ -69,15 +71,34 @@ export class AppwriteClientFactory {
       : this.createSessionClient(credentials.secret);
   }
 
-  /** The end user's credentials on this request, or `null` when there are none. */
+  /**
+   * The end user's credentials on this request, or `null` when there are none.
+   *
+   * @throws ForbiddenException when the credentials are the session cookie on
+   * a state-changing request from another origin (see the `csrf` option)
+   */
   getCredentials(request: RequestLike): AppwriteCredentials | null {
-    return extractCredentials(request, this.options.sessionCookieName);
+    const found = findCredentials(request, this.options.sessionCookieName);
+    if (!found) return null;
+    const { csrf } = this.options;
+    if (
+      found.source === 'cookie' &&
+      csrf.enabled &&
+      isCrossOriginRequest(request, csrf.trustedOrigins)
+    ) {
+      throw new ForbiddenException(
+        'Cross-origin request with a session cookie was rejected. Add the origin to the "csrf.trustedOrigins" option if it is your own frontend.',
+      );
+    }
+    return found.credentials;
   }
 
   /**
    * A client acting as the user who sent this request, or `null` when the
    * request carries no Appwrite credentials. The credentials are not checked
-   * here; use `AppwriteAuthGuard` for that.
+   * with Appwrite here; use `AppwriteAuthGuard` for that.
+   *
+   * @throws ForbiddenException on a cross-origin cookie request, like `getCredentials()`
    */
   createClientFromRequest(request: RequestLike): Client | null {
     const credentials = this.getCredentials(request);

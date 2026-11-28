@@ -45,19 +45,38 @@ const ERROR_NAMES: Partial<Record<number, string>> = {
 };
 
 /**
+ * Appwrite error types that mean the server itself is set up wrong (its API
+ * key lacks a scope or has expired, or the project ID is wrong), not that the
+ * end user did something wrong. Their messages name the key's role, scopes and
+ * project, and a `401` would make a frontend sign the user out.
+ */
+export const APPWRITE_SERVER_SETUP_ERROR_TYPES: ReadonlySet<string> = new Set([
+  'general_unauthorized_scope',
+  'general_access_forbidden',
+  'project_key_expired',
+  'project_unknown',
+  'project_not_found',
+]);
+
+/**
  * Turns an `AppwriteException` into the matching Nest `HttpException`.
  *
  * A 4xx keeps its status and Appwrite's message, which describes the
  * request (for example "Row with the requested ID could not be found.").
- * A 5xx, a redirect, or no response at all becomes `502 Bad Gateway` with a
- * generic message, so internal details do not reach the client. The original
- * error is kept as `cause`.
+ * These become `502 Bad Gateway` with a generic message instead, so internal
+ * details do not reach the client:
+ *
+ * - a 5xx, a redirect, or no response at all;
+ * - an error caused by the server's own setup (see `APPWRITE_SERVER_SETUP_ERROR_TYPES`).
+ *
+ * The original error is kept as `cause`.
  */
 export function toHttpException(
   error: AppwriteExceptionLike,
   options: ToHttpExceptionOptions = {},
 ): HttpException {
-  const isClientError = error.code >= 400 && error.code < 500;
+  const isClientError =
+    error.code >= 400 && error.code < 500 && !APPWRITE_SERVER_SETUP_ERROR_TYPES.has(error.type);
   const status = isClientError ? error.code : HttpStatus.BAD_GATEWAY;
   const message = isClientError
     ? error.message || ERROR_NAMES[status] || 'Request failed'

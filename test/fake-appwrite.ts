@@ -73,8 +73,18 @@ export async function startFakeAppwrite(): Promise<FakeAppwrite> {
           code: 401,
           type: 'general_unauthorized_scope',
         });
-      const list = memberships.get(user.$id) ?? [];
-      return send(res, 200, { total: list.length, memberships: list });
+      // Honours limit and cursorAfter, like Appwrite, so paging is exercised.
+      let list = memberships.get(user.$id) ?? [];
+      let limit = 25;
+      const raws = [...url.searchParams].filter(([k]) => /^queries\[\d+\]$/.test(k));
+      for (const [, raw] of raws) {
+        const query = JSON.parse(raw) as { method: string; values: unknown[] };
+        if (query.method === 'limit') limit = Number(query.values[0]);
+        if (query.method === 'cursorAfter') {
+          list = list.slice(list.findIndex((m) => m.$id === query.values[0]) + 1);
+        }
+      }
+      return send(res, 200, { total: 0, memberships: list.slice(0, limit) });
     }
 
     if (path.startsWith('/tablesdb/') && path.includes('/rows/')) {
@@ -106,6 +116,15 @@ export async function startFakeAppwrite(): Promise<FakeAppwrite> {
           type: 'general_unauthorized_scope',
         });
       return send(res, 201, { jwt: `jwt.for.${jwt[1]}` });
+    }
+
+    if (path === '/scope') {
+      return send(res, 401, {
+        message:
+          'app.fake-project@service.cloud.appwrite.io (role: applications) missing scopes (["users.read"])',
+        code: 401,
+        type: 'general_unauthorized_scope',
+      });
     }
 
     if (path === '/boom')

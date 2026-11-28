@@ -1,4 +1,4 @@
-import { type DynamicModule, Module, type Provider } from '@nestjs/common';
+import { type DynamicModule, Logger, Module, type Provider } from '@nestjs/common';
 import {
   type AppwriteServiceClass,
   DEFAULT_CONNECTION,
@@ -11,6 +11,8 @@ import {
   type AppwriteModuleAsyncOptions,
   type AppwriteModuleOptions,
   type AppwriteOptionsFactory,
+  type ResolvedAppwriteOptions,
+  insecureTransportWarnings,
   resolveAppwriteOptions,
 } from './appwrite.options.js';
 import { createConnectionProviders } from './appwrite.providers.js';
@@ -144,11 +146,23 @@ export class AppwriteModule {
     imports: DynamicModule['imports'] = [],
   ): DynamicModule {
     const { providers, exports } = createConnectionProviders(connection);
+    const optionsToken = getAppwriteOptionsToken(connection);
+    const startupChecks: Provider = {
+      provide: `${optionsToken}:startup-checks`,
+      useFactory: (options: ResolvedAppwriteOptions) => {
+        const logger = new Logger('AppwriteModule');
+        for (const warning of insecureTransportWarnings(options)) {
+          logger.warn(`Connection "${connection}": ${warning}`);
+        }
+        return true;
+      },
+      inject: [optionsToken],
+    };
     return {
       module: AppwriteModule,
       global: true,
       imports,
-      providers: [...optionsProviders, ...providers],
+      providers: [...optionsProviders, ...providers, startupChecks],
       exports,
     };
   }

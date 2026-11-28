@@ -18,6 +18,12 @@ import {
   setAppwriteAuthContext,
 } from './auth.decorators.js';
 
+interface Requirements {
+  verifiedEmail: boolean;
+  labelSets: string[][];
+  teams: TeamRequirement[];
+}
+
 /**
  * Verifies the Appwrite session or JWT on each request and stores the user
  * for `@CurrentUser()`, `@AppwriteSession()` and `@AppwriteAuth()`.
@@ -28,6 +34,11 @@ import {
  * ```ts
  * providers: [{ provide: APP_GUARD, useClass: AppwriteAuthGuard }]
  * ```
+ *
+ * `@RequireLabels()`, `@RequireTeam()` and `@RequireVerifiedEmail()` always
+ * apply, on the handler or the class: a route with any of them needs a
+ * signed-in user who meets them, even when it is also `@Public()` or
+ * `@OptionalAuth()`.
  *
  * It handles HTTP requests only and denies other contexts (WebSocket,
  * microservices) unless they are `@Public()`. It uses the default connection.
@@ -41,7 +52,15 @@ export class AppwriteAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
-    if (this.reflector.getAllAndOverride<boolean>(APPWRITE_PUBLIC_KEY, targets)) {
+    const requirements = this.requirementsOf(targets);
+    const restricted =
+      requirements.verifiedEmail ||
+      requirements.labelSets.length > 0 ||
+      requirements.teams.length > 0;
+
+    // A requirement anywhere on the route outranks @Public() and @OptionalAuth(),
+    // so a public controller with one admin handler cannot leak that handler.
+    if (!restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_PUBLIC_KEY, targets)) {
       return true;
     }
     if (context.getType() !== 'http') {
@@ -49,7 +68,8 @@ export class AppwriteAuthGuard implements CanActivate {
     }
 
     const request = context.switchToHttp().getRequest<RequestLike>();
-    const optional = this.reflector.getAllAndOverride<boolean>(APPWRITE_OPTIONAL_AUTH_KEY, targets);
+    const optional =
+      !restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_OPTIONAL_AUTH_KEY, targets);
 
     let auth: AppwriteAuthContext | null;
     try {
@@ -65,35 +85,42 @@ export class AppwriteAuthGuard implements CanActivate {
       return true;
     }
 
-    await this.authorize(auth, context);
+    await this.authorize(auth, requirements);
     setAppwriteAuthContext(request, auth);
     return true;
   }
 
-  private async authorize(auth: AppwriteAuthContext, context: ExecutionContext): Promise<void> {
-    const targets = [context.getHandler(), context.getClass()];
+  private requirementsOf(targets: Function[]): Requirements {
+    return {
+      verifiedEmail: !!this.reflector.getAllAndOverride<boolean>(
+        APPWRITE_VERIFIED_EMAIL_KEY,
+        targets,
+      ),
+      labelSets: (
+        this.reflector.getAllAndMerge<string[][]>(APPWRITE_LABELS_KEY, targets) ?? []
+      ).filter((labels) => labels.length > 0),
+      teams: this.reflector.getAllAndMerge<TeamRequirement[]>(APPWRITE_TEAMS_KEY, targets) ?? [],
+    };
+  }
 
-    if (this.reflector.getAllAndOverride<boolean>(APPWRITE_VERIFIED_EMAIL_KEY, targets)) {
-      if (!auth.user.emailVerification) {
-        throw new ForbiddenException('Verify your email address to continue');
-      }
+  private async authorize(auth: AppwriteAuthContext, requirements: Requirements): Promise<void> {
+    if (requirements.verifiedEmail && !auth.user.emailVerification) {
+      throw new ForbiddenException('Verify your email address to continue');
     }
 
-    const labelSets = this.reflector.getAllAndMerge<string[][]>(APPWRITE_LABELS_KEY, targets) ?? [];
-    for (const labels of labelSets) {
-      if (labels.length && !labels.some((label) => auth.user.labels.includes(label))) {
+    for (const labels of requirements.labelSets) {
+      if (!labels.some((label) => auth.user.labels.includes(label))) {
         throw new ForbiddenException('You do not have access to this resource');
       }
     }
 
-    const teams =
-      this.reflector.getAllAndMerge<TeamRequirement[]>(APPWRITE_TEAMS_KEY, targets) ?? [];
-    if (teams.length) {
+    if (requirements.teams.length) {
       const memberships = await auth.memberships();
-      for (const { teamId, roles } of teams) {
+      for (const { teamId, roles } of requirements.teams) {
         const ok = memberships.some(
           (m) =>
             m.teamId === teamId &&
+            m.userId === auth.user.$id &&
             m.confirm &&
             (roles.length === 0 || m.roles.some((role) => roles.includes(role))),
         );

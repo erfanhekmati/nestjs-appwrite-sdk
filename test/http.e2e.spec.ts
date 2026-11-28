@@ -1,4 +1,4 @@
-import { Controller, Get, type INestApplication, Module, Param } from '@nestjs/common';
+import { Controller, Get, type INestApplication, Module, Param, Post } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { HealthCheck, HealthCheckService } from '@nestjs/terminus';
 import { Test } from '@nestjs/testing';
@@ -95,10 +95,78 @@ class TestController {
   }
 
   @Public()
+  @Get('scope')
+  scope() {
+    return this.users.client.call('GET', new URL(`${this.users.client.config.endpoint}/scope`));
+  }
+
+  @Post('notes')
+  createNote(@CurrentUser('$id') id: string) {
+    return { by: id };
+  }
+
+  @Public()
   @Get('health')
   @HealthCheck()
   check() {
     return this.health.check([() => this.appwriteHealth.pingCheck('appwrite').withTimeout('2s')]);
+  }
+
+  @Public()
+  @Get('health/down')
+  @HealthCheck()
+  checkDown() {
+    return this.health.check([
+      () => this.appwriteHealth.pingCheck('down', { connection: 'down' }).withTimeout('2s'),
+    ]);
+  }
+
+  @Public()
+  @Get('health/down/details')
+  @HealthCheck()
+  checkDownDetails() {
+    return this.health.check([
+      () =>
+        this.appwriteHealth
+          .pingCheck('down', { connection: 'down', exposeError: true })
+          .withTimeout('2s'),
+    ]);
+  }
+}
+
+/** Mixes open and restricted decorators, which must never open a restricted route. */
+@Public()
+@Controller('open')
+class OpenController {
+  @Get('status')
+  status() {
+    return { ok: true };
+  }
+
+  @RequireLabels('admin')
+  @Get('admin')
+  admin() {
+    return { ok: true };
+  }
+}
+
+@OptionalAuth()
+@Controller('optional')
+class OptionalController {
+  @RequireTeam('editors')
+  @Get('editors')
+  editors() {
+    return { ok: true };
+  }
+}
+
+@RequireLabels('staff')
+@Controller('staff-only')
+class StaffController {
+  @Public()
+  @Get('status')
+  status() {
+    return { ok: true };
   }
 }
 
@@ -119,11 +187,18 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
           projectId: fake.projectId,
           apiKey: fake.apiKey,
           auth: { cacheTtl: 60_000 },
+          csrf: { trustedOrigins: ['https://app.example.com'] },
+        }),
+        // Nothing listens on port 9, so pings to this connection fail.
+        AppwriteModule.forRoot({
+          endpoint: 'http://127.0.0.1:9/v1',
+          projectId: 'down',
+          connection: 'down',
         }),
         AppwriteModule.forFeature([Users]),
         AppwriteHealthModule,
       ],
-      controllers: [TestController],
+      controllers: [TestController, OpenController, OptionalController, StaffController],
       providers: [
         { provide: APP_GUARD, useClass: AppwriteAuthGuard },
         { provide: APP_FILTER, useClass: AppwriteExceptionFilter },
@@ -262,5 +337,115 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
     expect(res.body.status).toBe('ok');
     expect(res.body.info.appwrite).toMatchObject({ status: 'up', connection: 'default' });
     expect(fake.requests.some((r) => r.path === '/ping')).toBe(true);
+  });
+
+  describe('requirements always apply', () => {
+    it('keeps a @RequireLabels() handler closed in a @Public() controller', async () => {
+      await request(server()).get('/open/status').expect(200);
+      await request(server()).get('/open/admin').expect(401);
+      await request(server()).get('/open/admin').set('Cookie', cookie()).expect(403);
+    });
+
+    it('keeps a @RequireTeam() handler closed in an @OptionalAuth() controller', async () => {
+      await request(server()).get('/optional/editors').expect(401);
+      await request(server())
+        .get('/optional/editors')
+        .set('X-Appwrite-Session', 'wrong')
+        .expect(401);
+      await request(server()).get('/optional/editors').set('Cookie', cookie()).expect(200);
+    });
+
+    it('keeps a @Public() handler closed in a @RequireLabels() controller', async () => {
+      await request(server()).get('/staff-only/status').expect(401);
+      await request(server()).get('/staff-only/status').set('Cookie', cookie()).expect(200);
+    });
+  });
+
+  describe('cross-origin protection for cookie sessions', () => {
+    it('rejects a cross-site POST signed in by the cookie', async () => {
+      const res = await request(server())
+        .post('/notes')
+        .set('Cookie', cookie())
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(403);
+      expect(res.body.message).toMatch(/csrf\.trustedOrigins/);
+      expect(fake.requests).toHaveLength(0);
+    });
+
+    it('rejects a same-site but cross-origin POST', async () => {
+      await request(server())
+        .post('/notes')
+        .set('Cookie', cookie())
+        .set('Sec-Fetch-Site', 'same-site')
+        .expect(403);
+    });
+
+    it('rejects a POST whose Origin does not match the host, from browsers without Sec-Fetch-Site', async () => {
+      await request(server())
+        .post('/notes')
+        .set('Cookie', cookie())
+        .set('Origin', 'https://evil.example')
+        .expect(403);
+    });
+
+    it('accepts same-origin POSTs, trusted origins and requests without browser headers', async () => {
+      await request(server())
+        .post('/notes')
+        .set('Cookie', cookie())
+        .set('Sec-Fetch-Site', 'same-origin')
+        .expect(201, { by: 'alice' });
+      await request(server())
+        .post('/notes')
+        .set('Cookie', cookie())
+        .set('Sec-Fetch-Site', 'same-site')
+        .set('Origin', 'https://app.example.com')
+        .expect(201);
+      await request(server()).post('/notes').set('Cookie', cookie()).expect(201);
+    });
+
+    it('does not check credentials sent in headers, or GET requests', async () => {
+      await request(server())
+        .post('/notes')
+        .set('X-Appwrite-Session', 'alice-session')
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(201);
+      await request(server())
+        .get('/me')
+        .set('Cookie', cookie())
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(200);
+    });
+  });
+
+  it('reads every page of memberships for team checks', async () => {
+    const others = Array.from({ length: 130 }, (_, i) =>
+      createMockMembership({ $id: `m${i}`, userId: 'alice', teamId: `team-${i}`, roles: [] }),
+    );
+    fake.memberships.set('alice', [
+      ...others,
+      createMockMembership({
+        $id: 'm-editors',
+        userId: 'alice',
+        teamId: 'editors',
+        roles: ['editor'],
+      }),
+    ]);
+    await request(server()).get('/editors').set('X-Appwrite-Session', 'alice-session').expect(200);
+    expect(fake.requests.filter((r) => r.path === '/account/memberships')).toHaveLength(2);
+  });
+
+  it("does not show errors from the server's own API key to the client", async () => {
+    const res = await request(server()).get('/scope').expect(502);
+    expect(JSON.stringify(res.body)).not.toMatch(/scopes|role|fake-project/);
+  });
+
+  it('hides why a health check failed unless asked to show it', async () => {
+    const hidden = await request(server()).get('/health/down').expect(503);
+    expect(hidden.body.details.down).toMatchObject({
+      status: 'down',
+      message: 'Appwrite did not answer the ping',
+    });
+    const shown = await request(server()).get('/health/down/details').expect(503);
+    expect(shown.body.details.down.message).not.toBe('Appwrite did not answer the ping');
   });
 });
