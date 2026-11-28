@@ -72,6 +72,17 @@ class TestController {
     return { ok: true };
   }
 
+  @Get('notes')
+  notes(@AppwriteSession(TablesDB) tables: TablesDB) {
+    return tables.listRows({ databaseId: 'main', tableId: 'notes' });
+  }
+
+  @OptionalAuth()
+  @Get('notes/maybe')
+  maybeNotes(@AppwriteSession(TablesDB) tables?: TablesDB) {
+    return { signedIn: tables !== undefined };
+  }
+
   @Get('rows/:id')
   async row(@AppwriteSession() client: Client, @Param('id') id: string) {
     return new TablesDB(client).getRow({ databaseId: 'main', tableId: 'notes', rowId: id });
@@ -303,6 +314,16 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
     });
     const rowRequest = fake.requests.find((r) => r.path.startsWith('/tablesdb/'));
     expect(rowRequest?.headers['x-appwrite-session']).toBe('alice-session');
+  });
+
+  it('builds services that act as the signed-in user', async () => {
+    fake.addRow('main', 'notes', { $id: 'n1' });
+    const res = await request(server()).get('/notes').set('Cookie', cookie()).expect(200);
+    expect(res.body.rows).toHaveLength(1);
+    const call = fake.requests.find((r) => r.path === '/tablesdb/main/tables/notes/rows');
+    expect(call?.headers['x-appwrite-session']).toBe('alice-session');
+    expect(call?.headers['x-appwrite-key']).toBeUndefined();
+    await request(server()).get('/notes/maybe').expect(200, { signedIn: false });
   });
 
   it('answers Appwrite server errors with 502 and no details', async () => {

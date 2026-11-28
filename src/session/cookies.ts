@@ -30,6 +30,7 @@ export interface ResponseLike {
 
 const COOKIE_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const DOMAIN = /^\.?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i;
+// oxlint-disable-next-line no-control-regex -- rejecting control characters is the point
 const PATH = /^\/[^;\s\x00-\x1f\x7f]*$/;
 
 export function isValidCookieName(name: string): boolean {

@@ -1,5 +1,6 @@
 import { type ExecutionContext, SetMetadata, createParamDecorator } from '@nestjs/common';
 import type { Models } from 'node-appwrite';
+import type { AppwriteServiceClass } from '../appwrite.constants.js';
 import type { AppwriteAuthContext } from './appwrite-auth.service.js';
 
 export const APPWRITE_PUBLIC_KEY = 'nestjs-appwrite-sdk:public';
@@ -89,12 +90,20 @@ export const CurrentUser: (field?: keyof Models.User) => ParameterDecorator = cr
 
 /**
  * A `Client` acting as the signed-in user, so Appwrite applies that user's
- * permissions: `new TablesDB(client).listRows(...)`.
+ * permissions. Pass a service class to get that service built on the client:
+ *
+ * ```ts
+ * list(@AppwriteSession(TablesDB) tables: TablesDB) {}
+ * raw(@AppwriteSession() client: Client) {}
+ * ```
+ *
  * `undefined` for guests on `@OptionalAuth()` routes.
  */
-export const AppwriteSession = createParamDecorator(
-  (_: unknown, ctx: ExecutionContext) => contextFrom(ctx, 'AppwriteSession')?.client,
-);
+export const AppwriteSession: (service?: AppwriteServiceClass) => ParameterDecorator =
+  createParamDecorator((service: AppwriteServiceClass | undefined, ctx: ExecutionContext) => {
+    const client = contextFrom(ctx, 'AppwriteSession')?.client;
+    return client && service ? new service(client) : client;
+  });
 
 /** The full `AppwriteAuthContext`, or `null` for guests on `@OptionalAuth()` routes. */
 export const AppwriteAuth = createParamDecorator((_: unknown, ctx: ExecutionContext) =>

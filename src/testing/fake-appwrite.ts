@@ -457,6 +457,7 @@ export class FakeAppwrite {
       const filtered = applyQueries(
         list,
         queries.filter((q) => !isPaging(q)),
+        Number.POSITIVE_INFINITY,
       );
       const page = applyQueries(filtered, queries.filter(isPaging));
       const withTotal = url.searchParams.get('total') !== 'false';
@@ -713,7 +714,11 @@ function matches(item: Record<string, unknown>, query: ParsedQuery): boolean {
   }
 }
 
-function applyQueries<T extends { $id: string }>(items: T[], queries: ParsedQuery[]): T[] {
+function applyQueries<T extends { $id: string }>(
+  items: T[],
+  queries: ParsedQuery[],
+  defaultLimit = 25,
+): T[] {
   for (const query of queries) {
     if (!isPaging(query) && !FILTERS.has(query.method)) {
       throw new FakeError(
@@ -756,5 +761,5 @@ function applyQueries<T extends { $id: string }>(items: T[], queries: ParsedQuer
   const offset = queries.find((q) => q.method === 'offset');
   if (offset) result = result.slice(Number(offset.values?.[0] ?? 0));
   const limit = queries.find((q) => q.method === 'limit');
-  return result.slice(0, limit ? Number(limit.values?.[0]) : 25);
+  return result.slice(0, limit ? Number(limit.values?.[0]) : defaultLimit);
 }

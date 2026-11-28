@@ -1,8 +1,9 @@
 import { UnauthorizedException } from '@nestjs/common';
-import { Account, type Client, type Models, Project, Query, Users } from 'node-appwrite';
+import { Account, type Client, type Models, Project, Users } from 'node-appwrite';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 import type { AppwriteCredentials, RequestLike } from '../client/request-credentials.js';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
+import { listAll } from '../pagination.js';
 import { UserCache } from './user-cache.js';
 
 /** Who sent a request, as verified by Appwrite. */
@@ -121,24 +122,10 @@ export function createAuthContext<
   };
 }
 
-const MEMBERSHIPS_PAGE_SIZE = 100;
-
-/**
- * Lists every membership of the user a client acts as. Appwrite returns 25
- * per request by default, so a single call can miss teams.
- */
-async function listAllMemberships(client: Client): Promise<Models.Membership[]> {
+/** Lists every membership of the user a client acts as (Appwrite returns 25 per request by default). */
+function listAllMemberships(client: Client): Promise<Models.Membership[]> {
   const account = new Account(client);
-  const all: Models.Membership[] = [];
-  for (;;) {
-    const last = all.at(-1);
-    const queries = [Query.limit(MEMBERSHIPS_PAGE_SIZE)];
-    if (last) queries.push(Query.cursorAfter(last.$id));
-    const { memberships } = await account.listMemberships({ queries, total: false });
-    all.push(...memberships);
-    // Also stop when a page brings nothing new, so a server that ignores the cursor cannot loop forever.
-    if (memberships.length < MEMBERSHIPS_PAGE_SIZE || memberships.at(-1)?.$id === last?.$id) {
-      return all;
-    }
-  }
+  return listAll((paging) => account.listMemberships({ queries: paging, total: false }), {
+    max: Number.POSITIVE_INFINITY,
+  });
 }

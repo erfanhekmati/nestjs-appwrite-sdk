@@ -1,5 +1,13 @@
 export { AppwriteModule } from './appwrite.module.js';
 export {
+  type ItemOf,
+  type ListAllOptions,
+  type PageFetcher,
+  type PaginateOptions,
+  listAll,
+  paginate,
+} from './pagination.js';
+export {
   type AppwriteAuthOptions,
   type AppwriteConnectionOptions,
   type AppwriteCsrfOptions,
