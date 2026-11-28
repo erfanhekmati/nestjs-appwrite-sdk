@@ -20,6 +20,17 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
       - run: npm ci
       # prepublishOnly runs typecheck, lint, format check, tests and build.
-      - run: npm publish --provenance --access public
+      # npm refuses a prerelease without a tag, and `latest` must stay on stable versions.
+      # 1.0.0-alpha.3 goes to `alpha`, 1.0.0-rc.1 to `rc`, 1.0.0 to `latest`.
+      - name: Pick the npm dist-tag
+        id: tag
+        run: |
+          version=$(node -p "require('./package.json').version")
+          case "$version" in
+            *-*) tag="${version#*-}"; tag="${tag%%.*}" ;;
+            *) tag=latest ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - run: npm publish --provenance --access public --tag ${{ steps.tag.outputs.tag }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
