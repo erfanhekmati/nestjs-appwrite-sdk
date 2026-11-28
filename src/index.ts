@@ -53,6 +53,7 @@ export {
   getAppwriteAuthContext,
 } from './auth/auth.decorators.js';
 
+export { AppwriteExceptionFilter } from './errors/appwrite-exception.filter.js';
 export {
   type AppwriteExceptionLike,
   type ToHttpExceptionOptions,
