@@ -21,12 +21,7 @@ import {
   RequireTeam,
   RequireVerifiedEmail,
 } from '../src/index.js';
-import {
-  type FakeAppwrite,
-  createMockMembership,
-  createMockUser,
-  startFakeAppwrite,
-} from './fake-appwrite.js';
+import { FakeAppwrite, createMockUser } from '../src/testing/index.js';
 
 @Controller()
 class TestController {
@@ -85,7 +80,7 @@ class TestController {
   @Public()
   @Get('admin/jwt')
   jwt() {
-    return this.auth.createJwt('u1');
+    return this.auth.createJwt('alice');
   }
 
   @Public()
@@ -178,7 +173,7 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
   const bob = createMockUser({ $id: 'bob', emailVerification: false });
 
   beforeAll(async () => {
-    fake = await startFakeAppwrite();
+    fake = await FakeAppwrite.start();
 
     @Module({
       imports: [
@@ -217,15 +212,13 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
   });
 
   beforeEach(() => {
-    fake.users.clear();
-    fake.memberships.clear();
-    fake.users.set('alice-session', alice);
-    fake.users.set('a.alice.jwt', alice);
-    fake.users.set('bob-session', bob);
-    fake.memberships.set('alice', [
-      createMockMembership({ userId: 'alice', teamId: 'editors', roles: ['editor'] }),
-    ]);
-    fake.requests.length = 0;
+    fake.reset();
+    fake.addUser(alice);
+    fake.addUser(bob);
+    fake.createSession('alice', 'alice-session');
+    fake.createJwt('alice', 'a.alice.jwt');
+    fake.createSession('bob', 'bob-session');
+    fake.addMembership('alice', 'editors', ['editor']);
   });
 
   const server = () => app.getHttpServer();
@@ -281,14 +274,10 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
   });
 
   it('does not count an unconfirmed membership', async () => {
-    fake.memberships.set('alice', [
-      createMockMembership({
-        userId: 'alice',
-        teamId: 'editors',
-        roles: ['editor'],
-        confirm: false,
-      }),
-    ]);
+    fake.reset();
+    fake.addUser(alice);
+    fake.createJwt('alice', 'a.alice.jwt');
+    fake.addMembership('alice', 'editors', ['editor'], { confirm: false });
     await request(server()).get('/editors').set('X-Appwrite-JWT', 'a.alice.jwt').expect(403);
   });
 
@@ -298,7 +287,7 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
   });
 
   it('caches verified users for the configured TTL', async () => {
-    fake.users.set('cache-session', alice);
+    fake.createSession('alice', 'cache-session');
     await request(server()).get('/me').set('X-Appwrite-Session', 'cache-session').expect(200);
     await request(server()).get('/me').set('X-Appwrite-Session', 'cache-session').expect(200);
     expect(fake.requests.filter((r) => r.path === '/account')).toHaveLength(1);
@@ -317,13 +306,15 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
   });
 
   it('answers Appwrite server errors with 502 and no details', async () => {
+    fake.fail({ path: '/boom', status: 500, message: 'Server error' });
     const res = await request(server()).get('/boom').expect(502);
     expect(res.body.message).toBe('The Appwrite service did not complete the request');
   });
 
   it('creates JWTs with the API key', async () => {
-    await request(server()).get('/admin/jwt').expect(200, { jwt: 'jwt.for.u1' });
-    const call = fake.requests.find((r) => r.path === '/users/u1/jwts');
+    const res = await request(server()).get('/admin/jwt').expect(200);
+    expect(res.body.jwt).toMatch(/^[\w-]+\.[\w-]+\.[\w-]+$/);
+    const call = fake.requests.find((r) => r.path === '/users/alice/jwts');
     expect(call?.headers['x-appwrite-key']).toBe(fake.apiKey);
   });
 
@@ -418,23 +409,23 @@ describe('HTTP integration (against a fake Appwrite server)', () => {
   });
 
   it('reads every page of memberships for team checks', async () => {
-    const others = Array.from({ length: 130 }, (_, i) =>
-      createMockMembership({ $id: `m${i}`, userId: 'alice', teamId: `team-${i}`, roles: [] }),
-    );
-    fake.memberships.set('alice', [
-      ...others,
-      createMockMembership({
-        $id: 'm-editors',
-        userId: 'alice',
-        teamId: 'editors',
-        roles: ['editor'],
-      }),
-    ]);
+    fake.reset();
+    fake.addUser(alice);
+    fake.createSession('alice', 'alice-session');
+    for (let i = 0; i < 130; i++) fake.addMembership('alice', `team-${i}`);
+    fake.addMembership('alice', 'editors', ['editor']);
     await request(server()).get('/editors').set('X-Appwrite-Session', 'alice-session').expect(200);
     expect(fake.requests.filter((r) => r.path === '/account/memberships')).toHaveLength(2);
   });
 
   it("does not show errors from the server's own API key to the client", async () => {
+    fake.fail({
+      path: '/scope',
+      status: 401,
+      type: 'general_unauthorized_scope',
+      message:
+        'app.fake-project@service.cloud.appwrite.io (role: applications) missing scopes (["users.read"])',
+    });
     const res = await request(server()).get('/scope').expect(502);
     expect(JSON.stringify(res.body)).not.toMatch(/scopes|role|fake-project/);
   });
