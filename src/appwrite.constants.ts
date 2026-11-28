@@ -45,3 +45,12 @@ export function getAppwriteServiceToken(
 ): string {
   return `${PREFIX}:${connection}:service:${service.name}`;
 }
+
+/** Injection token of a table registered with `AppwriteModule.forTables()`. */
+export function getAppwriteTableToken(
+  databaseId: string,
+  tableId: string,
+  connection: string = DEFAULT_CONNECTION,
+): string {
+  return `${PREFIX}:${connection}:table:${databaseId}/${tableId}`;
+}

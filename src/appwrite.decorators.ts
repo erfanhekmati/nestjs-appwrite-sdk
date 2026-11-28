@@ -7,6 +7,7 @@ import {
   getAppwriteOptionsToken,
   getAppwriteServiceToken,
   getAppwriteSessionServiceToken,
+  getAppwriteTableToken,
 } from './appwrite.constants.js';
 
 /**
@@ -48,4 +49,13 @@ export function InjectAppwriteSessions(
   connection?: string,
 ): PropertyDecorator & ParameterDecorator {
   return Inject(getAppwriteSessionServiceToken(connection));
+}
+
+/** Injects a `TableRepository` registered with `AppwriteModule.forTables()`. */
+export function InjectTable(
+  databaseId: string,
+  tableId: string,
+  connection?: string,
+): PropertyDecorator & ParameterDecorator {
+  return Inject(getAppwriteTableToken(databaseId, tableId, connection));
 }

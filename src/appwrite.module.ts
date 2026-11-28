@@ -5,7 +5,10 @@ import {
   getAppwriteClientToken,
   getAppwriteOptionsToken,
   getAppwriteServiceToken,
+  getAppwriteTableToken,
 } from './appwrite.constants.js';
+import { TableRepository } from './tables/table-repository.js';
+import { TablesDB, type Client } from 'node-appwrite';
 import {
   type AppwriteConnectionOptions,
   type AppwriteModuleAsyncOptions,
@@ -137,6 +140,40 @@ export class AppwriteModule {
       }
     }
 
+    return { module: AppwriteModule, providers, exports };
+  }
+
+  /**
+   * Makes tables injectable as typed `TableRepository` instances, with the
+   * connection's shared client (the API key):
+   *
+   * ```ts
+   * imports: [AppwriteModule.forTables([{ databaseId: 'main', tableId: 'notes' }])]
+   * constructor(@InjectTable('main', 'notes') private readonly notes: TableRepository<Note>) {}
+   * ```
+   */
+  static forTables(
+    tables: { databaseId: string; tableId: string }[],
+    connection: string = DEFAULT_CONNECTION,
+  ): DynamicModule {
+    const providers: Provider[] = [];
+    const exports: string[] = [];
+    for (const { databaseId, tableId } of tables) {
+      if (!databaseId || !tableId) {
+        throw new Error(
+          'nestjs-appwrite-sdk: forTables() needs a databaseId and a tableId for every table.',
+        );
+      }
+      const token = getAppwriteTableToken(databaseId, tableId, connection);
+      if (exports.includes(token)) continue;
+      providers.push({
+        provide: token,
+        useFactory: (client: Client) =>
+          new TableRepository(new TablesDB(client), databaseId, tableId),
+        inject: [getAppwriteClientToken(connection)],
+      });
+      exports.push(token);
+    }
     return { module: AppwriteModule, providers, exports };
   }
 

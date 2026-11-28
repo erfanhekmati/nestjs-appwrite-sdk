@@ -1,5 +1,6 @@
 import { type ExecutionContext, SetMetadata, createParamDecorator } from '@nestjs/common';
-import type { Models } from 'node-appwrite';
+import { type Models, TablesDB } from 'node-appwrite';
+import { TableRepository } from '../tables/table-repository.js';
 import type { AppwriteServiceClass } from '../appwrite.constants.js';
 import type { AppwriteAuthContext } from './appwrite-auth.service.js';
 import { requestFromContext } from './request-context.js';
@@ -110,4 +111,23 @@ export const AppwriteSession: (service?: AppwriteServiceClass) => ParameterDecor
 /** The full `AppwriteAuthContext`, or `null` for guests on `@OptionalAuth()` routes. */
 export const AppwriteAuth = createParamDecorator((_: unknown, ctx: ExecutionContext) =>
   contextFrom(ctx, 'AppwriteAuth'),
+);
+
+/**
+ * A `TableRepository` acting as the signed-in user, so Appwrite applies the
+ * user's row permissions: `list(@UserTable('main', 'notes') notes: TableRepository<Note>)`.
+ * `undefined` for guests on `@OptionalAuth()` routes.
+ */
+export const UserTable: (databaseId: string, tableId: string) => ParameterDecorator = (
+  databaseId,
+  tableId,
+) => UserTableDecorator({ databaseId, tableId });
+
+const UserTableDecorator = createParamDecorator(
+  (table: { databaseId: string; tableId: string }, ctx: ExecutionContext) => {
+    const client = contextFrom(ctx, 'UserTable')?.client;
+    return client
+      ? new TableRepository(new TablesDB(client), table.databaseId, table.tableId)
+      : undefined;
+  },
 );

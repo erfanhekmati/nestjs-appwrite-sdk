@@ -8,6 +8,34 @@ export {
   paginate,
 } from './pagination.js';
 export {
+  type PermissionOptions,
+  ownerPermissions,
+  publicReadPermissions,
+  signedInReadPermissions,
+  teamPermissions,
+} from './permissions.js';
+export {
+  type RowCreateOptions,
+  type RowData,
+  type RowReadOptions,
+  type RowWriteOptions,
+  TableRepository,
+} from './tables/table-repository.js';
+export {
+  type TransactionOptions,
+  type TransactionScope,
+  withTransaction,
+} from './tables/transactions.js';
+export {
+  type DownloadOptions,
+  type UploadOptions,
+  type UploadedFileLike,
+  cleanFileName,
+  contentDisposition,
+  downloadFile,
+  uploadFile,
+} from './storage/files.js';
+export {
   type AppwriteAuthOptions,
   type AppwriteConnectionOptions,
   type AppwriteCsrfOptions,
@@ -25,6 +53,7 @@ export {
   getAppwriteOptionsToken,
   getAppwriteServiceToken,
   getAppwriteSessionServiceToken,
+  getAppwriteTableToken,
 } from './appwrite.constants.js';
 export {
   InjectAppwrite,
@@ -33,6 +62,7 @@ export {
   InjectAppwriteClientFactory,
   InjectAppwriteOptions,
   InjectAppwriteSessions,
+  InjectTable,
 } from './appwrite.decorators.js';
 
 export {
@@ -77,6 +107,7 @@ export {
   RequireTeam,
   RequireVerifiedEmail,
   type TeamRequirement,
+  UserTable,
   getAppwriteAuthContext,
 } from './auth/auth.decorators.js';
 
