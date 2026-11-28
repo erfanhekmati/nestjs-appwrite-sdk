@@ -1,0 +1,50 @@
+# Changelog
+
+All notable changes to this package. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## Unreleased
+
+### Added
+
+- `AppwriteSessionService`: server-side sign-in with email and password, one-time tokens and
+  OAuth2, and sign-out, with hardened session cookies (`cookie` option).
+- `@AppwriteSession(Service)` builds an SDK service that acts as the signed-in user.
+- `paginate()` and `listAll()` for cursor pagination of any list method.
+- The auth guard and its decorators work in GraphQL resolvers and WebSocket gateways.
+- `TableRepository`, `AppwriteModule.forTables()`, `@InjectTable()` and `@UserTable()` for typed
+  tables.
+- `withTransaction()` for TablesDB transactions.
+- `uploadFile()` and `downloadFile()` for Storage.
+- `ownerPermissions()`, `teamPermissions()`, `signedInReadPermissions()` and
+  `publicReadPermissions()`.
+- `@AppwriteWebhook()` and `@WebhookEvent()` verify Appwrite webhook signatures (`webhooks`
+  option).
+- `retry` option: retries failed reads with backoff.
+- `instrument` option: wraps every Appwrite call, for tracing and metrics.
+- `FakeAppwrite` in `nestjs-appwrite-sdk/testing`: an in-memory Appwrite server for integration
+  tests.
+- NestJS 11 support.
+- Cross-origin protection for cookie sessions (`csrf` option), and `sessionCookieName: false`.
+- Startup warnings for plain `http` endpoints on public hosts, and for `selfSigned` in production.
+- `exposeError` option for the health check.
+
+### Changed
+
+- `@RequireLabels()`, `@RequireTeam()` and `@RequireVerifiedEmail()` now always apply, even on
+  routes or classes marked `@Public()` or `@OptionalAuth()`. Before, a guest could reach such a
+  route.
+- POST, PUT, PATCH and DELETE requests that are signed in by the session cookie and come from
+  another origin now get `403`. Add your own frontends to `csrf.trustedOrigins`.
+- Errors caused by the server's API key or project setup (`general_unauthorized_scope`,
+  `project_key_expired` and others) now become `502` instead of reaching the client.
+- Team checks read every page of memberships, not only the first 25.
+- A failed health check reports a generic message; the real error is logged.
+
+## 1.0.0-alpha.0
+
+First preview: `AppwriteModule` (`forRoot`, `forRootAsync`, `forFeature`, named connections),
+`AppwriteClientFactory`, `AppwriteAuthGuard` with `@Public()`, `@OptionalAuth()`,
+`@RequireLabels()`, `@RequireTeam()` and `@RequireVerifiedEmail()`, `AppwriteExceptionFilter`,
+the Terminus health indicator, and `AppwriteTestingModule`.

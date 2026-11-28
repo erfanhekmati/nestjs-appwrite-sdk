@@ -1,16 +1,22 @@
 {
   "name": "nestjs-appwrite-sdk",
   "version": "1.0.0-alpha.0",
-  "description": "Appwrite for NestJS: a dynamic module with injectable SDK services, per-request session clients, an auth guard, error mapping and health checks.",
+  "description": "Appwrite for NestJS: injectable SDK services, an auth guard for HTTP, GraphQL and WebSockets, server-side sign-in, typed tables, transactions, webhooks, error mapping, health checks and a fake Appwrite for tests.",
   "keywords": [
     "nestjs",
     "nest",
     "appwrite",
     "node-appwrite",
-    "baas",
     "auth",
-    "tablesdb"
+    "guard",
+    "ssr",
+    "oauth",
+    "tablesdb",
+    "webhooks",
+    "graphql",
+    "websocket"
   ],
+  "author": "erfan hekmati",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,
@@ -38,6 +44,10 @@
     },
     "./package.json": "./package.json"
   },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -45,13 +55,13 @@
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "lint": "oxlint src test",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\"",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm test && npm run build"
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"*.md\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"*.md\"",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
   },
   "peerDependencies": {
-    "@nestjs/common": "^12.0.0",
-    "@nestjs/core": "^12.0.0",
+    "@nestjs/common": "^11.0.0 || ^12.0.0",
+    "@nestjs/core": "^11.0.0 || ^12.0.0",
     "@nestjs/terminus": "^12.0.0",
     "node-appwrite": ">=32.3.0 <33.0.0",
     "reflect-metadata": "^0.2.0",
