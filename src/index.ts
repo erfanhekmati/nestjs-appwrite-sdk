@@ -38,6 +38,20 @@ export {
   AppwriteAuthService,
   createAuthContext,
 } from './auth/appwrite-auth.service.js';
+export { AppwriteAuthGuard } from './auth/appwrite-auth.guard.js';
+export {
+  APPWRITE_AUTH_CONTEXT,
+  AppwriteAuth,
+  AppwriteSession,
+  CurrentUser,
+  OptionalAuth,
+  Public,
+  RequireLabels,
+  RequireTeam,
+  RequireVerifiedEmail,
+  type TeamRequirement,
+  getAppwriteAuthContext,
+} from './auth/auth.decorators.js';
 
 export {
   type AppwriteExceptionLike,
