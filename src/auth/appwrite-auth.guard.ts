@@ -6,8 +6,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { RequestLike } from '../client/request-credentials.js';
 import { type AppwriteAuthContext, AppwriteAuthService } from './appwrite-auth.service.js';
+import { requestFromContext } from './request-context.js';
+import type { RequestLike } from '../client/request-credentials.js';
 import {
   APPWRITE_LABELS_KEY,
   APPWRITE_OPTIONAL_AUTH_KEY,
@@ -40,8 +41,11 @@ interface Requirements {
  * signed-in user who meets them, even when it is also `@Public()` or
  * `@OptionalAuth()`.
  *
- * It handles HTTP requests only and denies other contexts (WebSocket,
- * microservices) unless they are `@Public()`. It uses the default connection.
+ * It handles HTTP, GraphQL (Express or Fastify driver) and WebSocket
+ * (Socket.IO, or `ws` with the upgrade request kept on the socket) and denies
+ * other contexts, such as microservices, unless they are `@Public()`. On
+ * sockets it reads the handshake and stores the user on the socket; a denied
+ * message gets Nest's "Forbidden resource" error. It uses the default connection.
  */
 @Injectable()
 export class AppwriteAuthGuard implements CanActivate {
@@ -63,11 +67,35 @@ export class AppwriteAuthGuard implements CanActivate {
     if (!restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_PUBLIC_KEY, targets)) {
       return true;
     }
-    if (context.getType() !== 'http') {
-      throw new ForbiddenException('AppwriteAuthGuard only handles HTTP requests');
+    const target = requestFromContext(context);
+    if (!target) {
+      throw new ForbiddenException(
+        'AppwriteAuthGuard handles HTTP, GraphQL and WebSocket requests only',
+      );
     }
+    if (target.transport !== 'ws')
+      return this.check(target.request, target.holder, context, requirements, restricted);
 
-    const request = context.switchToHttp().getRequest<RequestLike>();
+    // Nest turns any error other than WsException into "Internal server error" on
+    // sockets, and this package does not depend on @nestjs/websockets. Returning
+    // false makes Nest answer with its own "Forbidden resource" WsException.
+    try {
+      return await this.check(target.request, target.holder, context, requirements, restricted);
+    } catch (error) {
+      if (error instanceof UnauthorizedException || error instanceof ForbiddenException)
+        return false;
+      throw error;
+    }
+  }
+
+  private async check(
+    request: RequestLike,
+    holder: object,
+    context: ExecutionContext,
+    requirements: Requirements,
+    restricted: boolean,
+  ): Promise<boolean> {
+    const targets = [context.getHandler(), context.getClass()];
     const optional =
       !restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_OPTIONAL_AUTH_KEY, targets);
 
@@ -81,12 +109,12 @@ export class AppwriteAuthGuard implements CanActivate {
 
     if (!auth) {
       if (!optional) throw new UnauthorizedException('Sign in to continue');
-      setAppwriteAuthContext(request, null);
+      setAppwriteAuthContext(holder, null);
       return true;
     }
 
     await this.authorize(auth, requirements);
-    setAppwriteAuthContext(request, auth);
+    setAppwriteAuthContext(holder, auth);
     return true;
   }
 

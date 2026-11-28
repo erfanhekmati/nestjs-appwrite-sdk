@@ -2,6 +2,7 @@ import { type ExecutionContext, SetMetadata, createParamDecorator } from '@nestj
 import type { Models } from 'node-appwrite';
 import type { AppwriteServiceClass } from '../appwrite.constants.js';
 import type { AppwriteAuthContext } from './appwrite-auth.service.js';
+import { requestFromContext } from './request-context.js';
 
 export const APPWRITE_PUBLIC_KEY = 'nestjs-appwrite-sdk:public';
 export const APPWRITE_OPTIONAL_AUTH_KEY = 'nestjs-appwrite-sdk:optional-auth';
@@ -68,7 +69,8 @@ export function setAppwriteAuthContext(request: object, context: AppwriteAuthCon
 }
 
 function contextFrom(ctx: ExecutionContext, decorator: string): AppwriteAuthContext | null {
-  const auth = getAppwriteAuthContext(ctx.switchToHttp().getRequest<object>());
+  const holder = requestFromContext(ctx)?.holder;
+  const auth = holder ? getAppwriteAuthContext(holder) : undefined;
   if (auth === undefined) {
     throw new Error(
       `nestjs-appwrite-sdk: @${decorator}() needs AppwriteAuthGuard on this route (with @UseGuards() or as APP_GUARD).`,
