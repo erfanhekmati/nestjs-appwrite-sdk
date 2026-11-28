@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
 import { Account, type Models, type OAuthProvider } from 'node-appwrite';
 import type { AppwriteAuthService } from '../auth/appwrite-auth.service.js';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
@@ -11,6 +11,7 @@ import {
   readHeader,
 } from '../client/request-credentials.js';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
+import { AttemptLimiter } from './attempt-limiter.js';
 import { type ResponseLike, appendSetCookie, serializeCookie } from './cookies.js';
 
 /** How long an OAuth2 sign-in may take, from redirect to callback. */
@@ -55,12 +56,20 @@ export interface OAuthStart {
  * returned for you to store (for example in a mobile app).
  *
  * Needs `apiKey` with the `sessions.write` scope.
+ *
+ * Appwrite does not rate-limit requests made with an API key, so failed
+ * sign-ins are limited here (see the `signInLimit` option): too many from one
+ * IP address get `429`.
  */
 export class AppwriteSessionService {
+  private readonly limiter: AttemptLimiter;
+
   constructor(
     readonly clients: AppwriteClientFactory,
     private readonly auth: AppwriteAuthService,
-  ) {}
+  ) {
+    this.limiter = new AttemptLimiter(clients.options.signInLimit);
+  }
 
   /** Name of the cookie that holds the OAuth2 `state` between redirect and callback. */
   get oauthStateCookieName(): string {
@@ -71,6 +80,7 @@ export class AppwriteSessionService {
    * Signs in with email and password.
    *
    * @throws ForbiddenException for a cross-origin form post (login CSRF)
+   * @throws HttpException `429` after too many failed attempts
    * @throws AppwriteException `401 user_invalid_credentials` for a wrong email or password
    */
   async signInWithPassword(
@@ -79,13 +89,13 @@ export class AppwriteSessionService {
     response?: ResponseLike,
   ): Promise<Models.Session> {
     this.assertSameOrigin(request);
-    const session = await new Account(
-      this.clients.createAdminClient(request),
-    ).createEmailPasswordSession({
-      email: credentials.email,
-      password: credentials.password,
-      duration: credentials.duration,
-    });
+    const session = await this.limited(request, String(credentials.email ?? ''), () =>
+      new Account(this.clients.createAdminClient(request)).createEmailPasswordSession({
+        email: credentials.email,
+        password: credentials.password,
+        duration: credentials.duration,
+      }),
+    );
     return this.finishSignIn(request, session, response);
   }
 
@@ -217,11 +227,44 @@ export class AppwriteSessionService {
     if (!token.userId || !token.secret) {
       throw new BadRequestException('A token sign-in needs userId and secret.');
     }
-    const session = await new Account(this.clients.createAdminClient(request)).createSession({
-      userId: token.userId,
-      secret: token.secret,
-    });
+    const session = await this.limited(request, token.userId, () =>
+      new Account(this.clients.createAdminClient(request)).createSession({
+        userId: token.userId,
+        secret: token.secret,
+      }),
+    );
     return this.finishSignIn(request, session, response);
+  }
+
+  /** Runs a sign-in, counting rejected credentials against the IP address and account. */
+  private async limited(
+    request: RequestLike,
+    account: string,
+    signIn: () => Promise<Models.Session>,
+  ): Promise<Models.Session> {
+    const ip = request.ip || 'unknown';
+    const wait = this.limiter.retryAfter(ip, account);
+    if (wait > 0) {
+      throw new HttpException(
+        {
+          statusCode: HttpStatus.TOO_MANY_REQUESTS,
+          error: 'Too Many Requests',
+          message: `Too many failed sign-in attempts. Try again in ${Math.ceil(wait / 60)} minute(s).`,
+          retryAfter: wait,
+        },
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    try {
+      const session = await signIn();
+      this.limiter.succeed(ip, account);
+      return session;
+    } catch (error) {
+      if (isAppwriteException(error) && (error.code === 400 || error.code === 401)) {
+        this.limiter.fail(ip, account);
+      }
+      throw error;
+    }
   }
 
   private async finishSignIn(

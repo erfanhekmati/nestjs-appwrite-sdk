@@ -55,9 +55,9 @@ describe('uploadFile', () => {
 });
 
 describe('downloadFile', () => {
-  function storageWith(name: string, mimeType: string) {
+  function storageWith(name: string, mimeType: string, sizeOriginal = 4) {
     return {
-      getFile: vi.fn().mockResolvedValue({ name, mimeType }),
+      getFile: vi.fn().mockResolvedValue({ name, mimeType, sizeOriginal }),
       getFileDownload: vi.fn().mockResolvedValue(new TextEncoder().encode('data').buffer),
     } as unknown as Storage;
   }
@@ -70,6 +70,15 @@ describe('downloadFile', () => {
     expect(headers.disposition).toBe(
       `attachment; filename="report final.pdf"; filename*=UTF-8''report%20final.pdf`,
     );
+  });
+
+  it('refuses files larger than maxSize before downloading them', async () => {
+    const storage = storageWith('big.bin', 'application/octet-stream', 60 * 1024 * 1024);
+    await expect(downloadFile(storage, 'b', 'f')).rejects.toMatchObject({ status: 413 });
+    expect(storage.getFileDownload).not.toHaveBeenCalled();
+    await expect(
+      downloadFile(storage, 'b', 'f', { maxSize: 100 * 1024 * 1024 }),
+    ).resolves.toBeDefined();
   });
 
   it('shows safe types inline on request, but never HTML or SVG', async () => {

@@ -12,6 +12,11 @@ import {
   resolveRetryOptions,
 } from './client/resilience.js';
 import {
+  type ResolvedSignInLimit,
+  type SignInLimitOptions,
+  resolveSignInLimit,
+} from './session/attempt-limiter.js';
+import {
   type AppwriteCookieOptions,
   type ResolvedCookieOptions,
   isValidCookieName,
@@ -54,6 +59,12 @@ export interface AppwriteModuleOptions {
   sessionCookieName?: string | false;
   /** How `AppwriteSessionService` sets cookies. */
   cookie?: AppwriteCookieOptions;
+  /**
+   * Limits failed sign-ins through `AppwriteSessionService`, per IP address
+   * and account (Appwrite does not rate-limit requests made with an API key).
+   * Defaults to 10 failures per 15 minutes. `false` turns it off.
+   */
+  signInLimit?: SignInLimitOptions | false;
   /**
    * Forward `request.ip` to Appwrite on per-request admin clients.
    *
@@ -99,8 +110,16 @@ export interface AppwriteCsrfOptions {
 /** Options after validation, with defaults filled in. */
 export interface ResolvedAppwriteOptions extends Omit<
   AppwriteModuleOptions,
-  'sessionCookieName' | 'trustProxy' | 'auth' | 'csrf' | 'cookie' | 'webhooks' | 'retry'
+  | 'sessionCookieName'
+  | 'trustProxy'
+  | 'auth'
+  | 'csrf'
+  | 'cookie'
+  | 'webhooks'
+  | 'retry'
+  | 'signInLimit'
 > {
+  signInLimit: ResolvedSignInLimit;
   webhooks: Record<string, { url: string; signatureKeys: string[] }>;
   retry: ResolvedRetryOptions;
   sessionCookieName: string | false;
@@ -223,10 +242,11 @@ export function resolveAppwriteOptions(
     throw new Error(`${where}: "instrument" must be a function.`);
   }
 
-  return {
+  return hideSecrets({
     ...options,
     webhooks,
     retry: resolveRetryOptions(options.retry, where),
+    signInLimit: resolveSignInLimit(options.signInLimit, where),
     endpoint: endpoint.replace(/\/+$/, ''),
     projectId,
     sessionCookieName,
@@ -234,7 +254,30 @@ export function resolveAppwriteOptions(
     trustProxy: options.trustProxy ?? false,
     auth: { cacheTtl, cacheMaxEntries },
     csrf: { enabled: csrf !== false, trustedOrigins },
-  };
+  });
+}
+
+/**
+ * Keeps the API key and webhook keys out of `console.log()`, `util.inspect()`
+ * and `JSON.stringify()` of the options, which are easy to log by accident.
+ * The values themselves stay readable.
+ */
+function hideSecrets(options: ResolvedAppwriteOptions): ResolvedAppwriteOptions {
+  const redacted = () => ({
+    ...options,
+    ...(options.apiKey ? { apiKey: '[hidden]' } : {}),
+    webhooks: Object.fromEntries(
+      Object.entries(options.webhooks).map(([name, webhook]) => [
+        name,
+        { url: webhook.url, signatureKeys: webhook.signatureKeys.map(() => '[hidden]') },
+      ]),
+    ),
+  });
+  Object.defineProperties(options, {
+    toJSON: { value: redacted, enumerable: false },
+    [Symbol.for('nodejs.util.inspect.custom')]: { value: redacted, enumerable: false },
+  });
+  return options;
 }
 
 function isPrivateHost(hostname: string): boolean {

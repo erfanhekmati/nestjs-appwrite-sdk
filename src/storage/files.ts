@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { StreamableFile } from '@nestjs/common';
+import { HttpException, HttpStatus, StreamableFile } from '@nestjs/common';
 import { Client, ID, type Models, type Storage } from 'node-appwrite';
 import { InputFile } from 'node-appwrite/file';
 
@@ -28,6 +28,11 @@ export interface DownloadOptions {
    * audio and video); everything else is still sent as an attachment.
    */
   inline?: boolean;
+  /**
+   * Largest file to load, in bytes, since the whole file is held in memory.
+   * Larger files get `413`. Defaults to 50 MB.
+   */
+  maxSize?: number;
 }
 
 /** Types a browser can display without running scripts from the file. */
@@ -125,10 +130,15 @@ export async function downloadFile(
   fileId: string,
   options: DownloadOptions = {},
 ): Promise<StreamableFile> {
-  const [file, data] = await Promise.all([
-    storage.getFile({ bucketId, fileId }),
-    storage.getFileDownload({ bucketId, fileId }),
-  ]);
+  const file = await storage.getFile({ bucketId, fileId });
+  const maxSize = options.maxSize ?? 50 * 1024 * 1024;
+  if (file.sizeOriginal > maxSize) {
+    throw new HttpException(
+      'The file is too large to download through this server.',
+      HttpStatus.PAYLOAD_TOO_LARGE,
+    );
+  }
+  const data = await storage.getFileDownload({ bucketId, fileId });
   const type = (file.mimeType || 'application/octet-stream').toLowerCase().split(';')[0]!.trim();
   const inline = options.inline === true && SAFE_INLINE_TYPES.has(type);
   const bytes = Buffer.from(data);

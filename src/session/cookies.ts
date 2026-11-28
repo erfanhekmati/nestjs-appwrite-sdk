@@ -5,8 +5,9 @@ export interface AppwriteCookieOptions {
   /** `Path` attribute. Defaults to `/`. */
   path?: string;
   /**
-   * `Secure` attribute. Defaults to `true`. Browsers accept secure cookies on
-   * `http://localhost`, so leave it on in development too.
+   * `Secure` attribute. Defaults to `true`. Chrome and Firefox accept secure
+   * cookies on `http://localhost`; Safari does not, so turn it off only for
+   * local development over plain http in Safari.
    */
   secure?: boolean;
   /** `SameSite` attribute. Defaults to `lax`. `none` needs `secure`. */

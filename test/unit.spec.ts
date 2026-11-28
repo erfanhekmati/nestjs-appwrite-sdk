@@ -69,6 +69,29 @@ describe('resolveAppwriteOptions', () => {
     );
   });
 
+  it('keeps secrets out of logs and JSON, but readable in code', async () => {
+    const { inspect } = await import('node:util');
+    const resolved = resolveAppwriteOptions(
+      {
+        ...base,
+        apiKey: 'standard_secret_key',
+        webhooks: { rows: { url: 'https://api.example.com/hook', signatureKey: 'webhook-secret' } },
+      },
+      'default',
+    );
+    expect(resolved.apiKey).toBe('standard_secret_key');
+    expect(resolved.webhooks.rows!.signatureKeys).toEqual(['webhook-secret']);
+    for (const text of [
+      JSON.stringify(resolved),
+      inspect(resolved),
+      `${JSON.stringify({ resolved })}`,
+    ]) {
+      expect(text).not.toContain('standard_secret_key');
+      expect(text).not.toContain('webhook-secret');
+      expect(text).toContain('[hidden]');
+    }
+  });
+
   it('names the connection in errors', () => {
     expect(() => resolveAppwriteOptions({ ...base, projectId: '' }, 'analytics')).toThrow(
       /"analytics"/,

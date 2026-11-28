@@ -198,6 +198,20 @@ describe('AppwriteSessionService', () => {
     await request(server()).post('/auth/logout').expect(204);
   });
 
+  it('limits failed sign-ins per IP address and account', async () => {
+    fake.addUser({ $id: 'ben', email: 'ben@example.com' }, { password: 'right' });
+    const attempt = (password: string) =>
+      request(server()).post('/auth/login').send({ email: 'BEN@example.com', password });
+    for (let i = 0; i < 10; i++) await attempt('wrong').expect(401);
+    const blocked = await attempt('right').expect(429);
+    expect(blocked.body.message).toMatch(/Too many failed sign-in attempts/);
+    expect(blocked.body.retryAfter).toBeGreaterThan(0);
+    const calls = fake.requests.filter((r) => r.path === '/account/sessions/email');
+    expect(calls).toHaveLength(10);
+    // Other accounts from the same address still work.
+    await login().expect(201);
+  });
+
   it('signs in with a one-time token', async () => {
     const secret = fake.createToken('ana');
     const res = await request(server())
@@ -304,5 +318,36 @@ describe('cookies', () => {
       'c=3',
     );
     expect(headers['set-cookie']).toEqual(['x=0', 'c=3']);
+  });
+});
+
+describe('AttemptLimiter', () => {
+  it('blocks after maxFailures, per account and per IP, until the window ends', async () => {
+    const { AttemptLimiter } = await import('../src/session/attempt-limiter.js');
+    let now = 0;
+    const limiter = new AttemptLimiter(
+      { enabled: true, maxFailures: 2, windowMs: 1000 },
+      () => now,
+    );
+    limiter.fail('1.1.1.1', 'a');
+    expect(limiter.retryAfter('1.1.1.1', 'a')).toBe(0);
+    limiter.fail('1.1.1.1', 'A ');
+    expect(limiter.retryAfter('1.1.1.1', 'a')).toBe(1);
+    expect(limiter.retryAfter('2.2.2.2', 'a')).toBe(0);
+    for (const account of ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'])
+      limiter.fail('1.1.1.1', account);
+    // 10 failures from one address block it for every account (5 x maxFailures).
+    expect(limiter.retryAfter('1.1.1.1', 'new')).toBe(1);
+    now = 1000;
+    expect(limiter.retryAfter('1.1.1.1', 'a')).toBe(0);
+  });
+
+  it('can be turned off', async () => {
+    const { AttemptLimiter, resolveSignInLimit } =
+      await import('../src/session/attempt-limiter.js');
+    const limiter = new AttemptLimiter(resolveSignInLimit(false, 'test'));
+    for (let i = 0; i < 100; i++) limiter.fail('ip', 'a');
+    expect(limiter.retryAfter('ip', 'a')).toBe(0);
+    expect(() => resolveSignInLimit({ maxFailures: 0 }, 'test')).toThrow(/maxFailures/);
   });
 });
