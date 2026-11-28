@@ -30,6 +30,10 @@ export function getAppwriteAuthServiceToken(connection: string = DEFAULT_CONNECT
   return `${PREFIX}:${connection}:auth`;
 }
 
+export function getAppwriteSessionServiceToken(connection: string = DEFAULT_CONNECTION): string {
+  return `${PREFIX}:${connection}:sessions`;
+}
+
 /**
  * Injection token of a service registered with `AppwriteModule.forFeature()`.
  * Services are keyed by class name, so the token is the same whichever copy of

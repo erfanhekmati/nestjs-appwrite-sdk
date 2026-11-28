@@ -16,6 +16,7 @@ export {
   getAppwriteClientToken,
   getAppwriteOptionsToken,
   getAppwriteServiceToken,
+  getAppwriteSessionServiceToken,
 } from './appwrite.constants.js';
 export {
   InjectAppwrite,
@@ -23,7 +24,21 @@ export {
   InjectAppwriteClient,
   InjectAppwriteClientFactory,
   InjectAppwriteOptions,
+  InjectAppwriteSessions,
 } from './appwrite.decorators.js';
+
+export {
+  AppwriteSessionService,
+  type OAuthStart,
+  type PasswordSignIn,
+  type TokenSignIn,
+} from './session/appwrite-session.service.js';
+export {
+  type AppwriteCookieOptions,
+  type ResponseLike,
+  appendSetCookie,
+  serializeCookie,
+} from './session/cookies.js';
 
 export { AppwriteClientFactory } from './client/appwrite-client.factory.js';
 export { isCrossOriginRequest } from './client/cross-origin.js';

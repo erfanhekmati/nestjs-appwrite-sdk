@@ -8,6 +8,8 @@ export interface RequestLike {
   method?: string;
   /** Client IP as the HTTP adapter reports it (`req.ip` in Express and Fastify). */
   ip?: string;
+  /** Parsed query string (`req.query` in Express and Fastify). */
+  query?: Record<string, unknown>;
 }
 
 /** Credentials an end user sent to identify themselves to Appwrite. */

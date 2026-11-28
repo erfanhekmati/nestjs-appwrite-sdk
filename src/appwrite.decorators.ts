@@ -6,6 +6,7 @@ import {
   getAppwriteClientToken,
   getAppwriteOptionsToken,
   getAppwriteServiceToken,
+  getAppwriteSessionServiceToken,
 } from './appwrite.constants.js';
 
 /**
@@ -40,4 +41,11 @@ export function InjectAppwriteAuth(connection?: string): PropertyDecorator & Par
 /** Injects the connection's resolved options. */
 export function InjectAppwriteOptions(connection?: string): PropertyDecorator & ParameterDecorator {
   return Inject(getAppwriteOptionsToken(connection));
+}
+
+/** Injects the connection's `AppwriteSessionService`. */
+export function InjectAppwriteSessions(
+  connection?: string,
+): PropertyDecorator & ParameterDecorator {
+  return Inject(getAppwriteSessionServiceToken(connection));
 }

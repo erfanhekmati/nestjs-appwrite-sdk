@@ -5,6 +5,12 @@ import type {
   Provider,
   Type,
 } from '@nestjs/common';
+import {
+  type AppwriteCookieOptions,
+  type ResolvedCookieOptions,
+  isValidCookieName,
+  resolveCookieOptions,
+} from './session/cookies.js';
 
 export interface AppwriteAuthOptions {
   /**
@@ -40,6 +46,8 @@ export interface AppwriteModuleOptions {
    * browser's cookie can never sign a request in.
    */
   sessionCookieName?: string | false;
+  /** How `AppwriteSessionService` sets cookies. */
+  cookie?: AppwriteCookieOptions;
   /**
    * Forward `request.ip` to Appwrite on per-request admin clients.
    *
@@ -71,9 +79,10 @@ export interface AppwriteCsrfOptions {
 /** Options after validation, with defaults filled in. */
 export interface ResolvedAppwriteOptions extends Omit<
   AppwriteModuleOptions,
-  'sessionCookieName' | 'trustProxy' | 'auth' | 'csrf'
+  'sessionCookieName' | 'trustProxy' | 'auth' | 'csrf' | 'cookie'
 > {
   sessionCookieName: string | false;
+  cookie: ResolvedCookieOptions;
   trustProxy: boolean;
   auth: Required<AppwriteAuthOptions>;
   csrf: { enabled: boolean; trustedOrigins: ReadonlySet<string> };
@@ -143,10 +152,11 @@ export function resolveAppwriteOptions(
   const sessionCookieName = options.sessionCookieName ?? `a_session_${projectId}`;
   if (
     sessionCookieName !== false &&
-    (typeof sessionCookieName !== 'string' || !sessionCookieName.trim())
+    (typeof sessionCookieName !== 'string' || !isValidCookieName(sessionCookieName))
   ) {
-    throw new Error(`${where}: "sessionCookieName" must be a cookie name or false.`);
+    throw new Error(`${where}: "sessionCookieName" must be a valid cookie name or false.`);
   }
+  const cookie = resolveCookieOptions(options.cookie, where);
 
   const csrf = options.csrf ?? {};
   const trustedOrigins = new Set<string>();
@@ -170,6 +180,7 @@ export function resolveAppwriteOptions(
     endpoint: endpoint.replace(/\/+$/, ''),
     projectId,
     sessionCookieName,
+    cookie,
     trustProxy: options.trustProxy ?? false,
     auth: { cacheTtl, cacheMaxEntries },
     csrf: { enabled: csrf !== false, trustedOrigins },
