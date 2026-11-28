@@ -6,6 +6,12 @@ import type {
   Type,
 } from '@nestjs/common';
 import {
+  type AppwriteInstrumentation,
+  type AppwriteRetryOptions,
+  type ResolvedRetryOptions,
+  resolveRetryOptions,
+} from './client/resilience.js';
+import {
   type AppwriteCookieOptions,
   type ResolvedCookieOptions,
   isValidCookieName,
@@ -66,6 +72,20 @@ export interface AppwriteModuleOptions {
    * its own. Pass `false` to turn the check off.
    */
   csrf?: AppwriteCsrfOptions | false;
+  /**
+   * Webhooks this app receives, by name, for `@AppwriteWebhook(name)`.
+   * `url` must be exactly the URL configured in Appwrite, since it is part of
+   * the signature. Give several keys while rotating one.
+   */
+  webhooks?: Record<string, { url: string; signatureKey: string | string[] }>;
+  /**
+   * Retry reads (GET) that fail with 429, 5xx or a network error, with
+   * exponential backoff. Writes are never retried. Off by default; `true`
+   * uses 2 retries.
+   */
+  retry?: AppwriteRetryOptions | boolean;
+  /** Wraps every call to Appwrite, for tracing and metrics. */
+  instrument?: AppwriteInstrumentation;
 }
 
 export interface AppwriteCsrfOptions {
@@ -79,8 +99,10 @@ export interface AppwriteCsrfOptions {
 /** Options after validation, with defaults filled in. */
 export interface ResolvedAppwriteOptions extends Omit<
   AppwriteModuleOptions,
-  'sessionCookieName' | 'trustProxy' | 'auth' | 'csrf' | 'cookie'
+  'sessionCookieName' | 'trustProxy' | 'auth' | 'csrf' | 'cookie' | 'webhooks' | 'retry'
 > {
+  webhooks: Record<string, { url: string; signatureKeys: string[] }>;
+  retry: ResolvedRetryOptions;
   sessionCookieName: string | false;
   cookie: ResolvedCookieOptions;
   trustProxy: boolean;
@@ -175,8 +197,36 @@ export function resolveAppwriteOptions(
     trustedOrigins.add(origin);
   }
 
+  const webhooks: ResolvedAppwriteOptions['webhooks'] = {};
+  for (const [name, webhook] of Object.entries(options.webhooks ?? {})) {
+    let webhookUrl: URL | undefined;
+    try {
+      webhookUrl = new URL(webhook?.url);
+    } catch {
+      // Reported below.
+    }
+    if (!webhookUrl || (webhookUrl.protocol !== 'https:' && webhookUrl.protocol !== 'http:')) {
+      throw new Error(
+        `${where}: "webhooks.${name}.url" must be the full URL configured in Appwrite.`,
+      );
+    }
+    const keys = [webhook.signatureKey].flat();
+    if (!keys.length || keys.some((key) => typeof key !== 'string' || key.length < 8)) {
+      throw new Error(
+        `${where}: "webhooks.${name}.signatureKey" must be the webhook's key (8 or more characters).`,
+      );
+    }
+    webhooks[name] = { url: webhook.url, signatureKeys: keys };
+  }
+
+  if (options.instrument !== undefined && typeof options.instrument !== 'function') {
+    throw new Error(`${where}: "instrument" must be a function.`);
+  }
+
   return {
     ...options,
+    webhooks,
+    retry: resolveRetryOptions(options.retry, where),
     endpoint: endpoint.replace(/\/+$/, ''),
     projectId,
     sessionCookieName,

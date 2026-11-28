@@ -56,14 +56,13 @@ function inputFileClassFor(storage: Storage): typeof InputFile {
   return cjsInputFile;
 }
 
+// oxlint-disable-next-line no-control-regex -- stripping control characters is the point
+const UNSAFE_NAME_CHARACTERS = /[\x00-\x1f\x7f"]/g;
+
 /** A file name without paths, control characters or quotes, at most 255 characters. */
 export function cleanFileName(name: string | undefined, fallback = 'file'): string {
   const base = (name ?? '').split(/[\\/]/).pop() ?? '';
-  // oxlint-disable-next-line no-control-regex -- stripping control characters is the point
-  const cleaned = base
-    .replace(/[\x00-\x1f\x7f"]/g, '')
-    .trim()
-    .slice(0, 255);
+  const cleaned = base.replace(UNSAFE_NAME_CHARACTERS, '').trim().slice(0, 255);
   return cleaned && cleaned !== '.' && cleaned !== '..' ? cleaned : fallback;
 }
 

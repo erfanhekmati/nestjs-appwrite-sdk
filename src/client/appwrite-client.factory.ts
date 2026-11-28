@@ -2,6 +2,7 @@ import { ForbiddenException } from '@nestjs/common';
 import { Client } from 'node-appwrite';
 import type { ResolvedAppwriteOptions } from '../appwrite.options.js';
 import { isCrossOriginRequest } from './cross-origin.js';
+import { addResilience } from './resilience.js';
 import {
   type AppwriteCredentials,
   type RequestLike,
@@ -31,7 +32,7 @@ export class AppwriteClientFactory {
       .setProject(this.options.projectId);
     if (this.options.selfSigned) client.setSelfSigned(true);
     if (this.options.locale) client.setLocale(this.options.locale);
-    return client;
+    return addResilience(client, this.connection, this.options.retry, this.options.instrument);
   }
 
   /**

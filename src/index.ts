@@ -81,6 +81,19 @@ export {
 export { AppwriteClientFactory } from './client/appwrite-client.factory.js';
 export { isCrossOriginRequest } from './client/cross-origin.js';
 export {
+  type AppwriteCallInfo,
+  type AppwriteInstrumentation,
+  type AppwriteRetryOptions,
+  isRetryableError,
+} from './client/resilience.js';
+export {
+  AppwriteWebhook,
+  type AppwriteWebhookEvent,
+  AppwriteWebhookGuard,
+  WebhookEvent,
+  signAppwriteWebhook,
+} from './webhooks/appwrite-webhook.guard.js';
+export {
   type AppwriteCredentials,
   type CredentialSource,
   type RequestHeaders,
