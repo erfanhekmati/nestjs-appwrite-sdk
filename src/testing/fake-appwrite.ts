@@ -94,8 +94,8 @@ const id = () => randomBytes(10).toString('hex');
 
 /**
  * In-memory Appwrite server for integration tests, covering the account
- * (including sign-up, MFA challenges, anonymous sessions, email verification and
- * password recovery), users, project sessions and TablesDB rows (with transactions and
+ * (including sign-up, MFA challenges, anonymous sessions, passkey sign-in, email
+ * verification and password recovery), users, project sessions and TablesDB rows (with transactions and
  * common queries). Unsupported queries fail with 400 and unknown routes with 404.
  *
  * A user with `mfa: true` needs two factors: until a session has them, it can
@@ -121,6 +121,10 @@ export class FakeAppwrite {
   private readonly tokens = new Map<string, string>();
   /** The secret that was emailed last, by email type and user ID. */
   private readonly emailed = new Map<string, string>();
+  /** Credential ID to user ID. */
+  private readonly passkeys = new Map<string, string>();
+  /** Passkey sign-in challenges that haven't been used. */
+  private readonly passkeyChallenges = new Set<string>();
   private readonly memberships = new Map<string, Models.Membership[]>();
   private readonly tables = new Map<string, Map<string, Models.Row>>();
   private readonly transactions = new Map<string, StoredTransaction>();
@@ -190,6 +194,17 @@ export class FakeAppwrite {
     return secret;
   }
 
+  /**
+   * Gives the user a passkey and returns the credential that signs them in, where
+   * a browser would return `credential.toJSON()`. No WebAuthn is checked.
+   */
+  addPasskey(userId: string): Record<string, unknown> {
+    this.requireUser(userId);
+    const credentialId = `passkey-${id()}`;
+    this.passkeys.set(credentialId, userId);
+    return { id: credentialId, rawId: credentialId, type: 'public-key', response: {} };
+  }
+
   /** Confirmed unless `overrides.confirm` is false. */
   addMembership(
     userId: string,
@@ -240,6 +255,8 @@ export class FakeAppwrite {
     this.tokens.clear();
     this.emails.length = 0;
     this.emailed.clear();
+    this.passkeys.clear();
+    this.passkeyChallenges.clear();
     this.memberships.clear();
     this.tables.clear();
     this.transactions.clear();
@@ -409,6 +426,39 @@ export class FakeAppwrite {
     if (path === '/account/sessions/anonymous' && method === 'POST') {
       const anonymous = this.addUser({ name: '', email: '', emailVerification: false });
       return ok(this.newSession(anonymous.$id, 'anonymous', isAdmin), 201);
+    }
+    if (path === '/account/tokens/passkey' && method === 'POST') {
+      const challengeId = id();
+      this.passkeyChallenges.add(challengeId);
+      return ok(
+        {
+          $id: challengeId,
+          $createdAt: now(),
+          passkeyId: '',
+          expire: new Date(Date.now() + 300 * 1000).toISOString(),
+          publicKey: { challenge: id(), userVerification: 'required' },
+        },
+        201,
+      );
+    }
+    if (path === '/account/tokens/passkey' && method === 'PUT') {
+      // A challenge is used up even when the credential turns out to be wrong.
+      if (!this.passkeyChallenges.delete(String(body.challengeId))) {
+        throw new FakeError(401, 'user_invalid_token', 'Invalid token passed in the request.');
+      }
+      const credential = body.credential as { id?: unknown } | undefined;
+      const userId = this.passkeys.get(String(credential?.id));
+      if (!userId) {
+        throw new FakeError(
+          401,
+          'user_passkey_invalid',
+          'The passkey credential could not be verified. Please restart the ceremony and try again.',
+        );
+      }
+      if (!this.requireUser(userId).status) {
+        throw new FakeError(403, 'user_blocked', 'The current user has been blocked.');
+      }
+      return ok(newToken(userId, this.createToken(userId)), 201);
     }
     const sessionPath = /^\/account\/sessions\/([^/]+)$/.exec(path);
     if (sessionPath && method === 'GET') {
@@ -728,7 +778,7 @@ export class FakeAppwrite {
       this.emails.push({ type, to: recipient.email, userId, secret, url: link?.toString() });
     }
     // The worst case: a key that is allowed to read the secret back.
-    return emailToken(userId, isAdmin ? secret : '');
+    return newToken(userId, isAdmin ? secret : '');
   }
 
   /** Uses up an emailed secret. */
@@ -737,7 +787,7 @@ export class FakeAppwrite {
       throw new FakeError(401, 'user_invalid_token', 'Invalid token passed in the request.');
     }
     this.emailed.delete(`${type}:${userId}`);
-    return emailToken(userId, '');
+    return newToken(userId, '');
   }
 
   private storeSession(
@@ -769,7 +819,7 @@ class Redirect {
   constructor(readonly location: string) {}
 }
 
-function emailToken(userId: string, secret: string): Models.Token {
+function newToken(userId: string, secret: string): Models.Token {
   const expire = new Date(Date.now() + 3600 * 1000).toISOString();
   return { $id: id(), $createdAt: now(), userId, secret, expire, phrase: '' };
 }

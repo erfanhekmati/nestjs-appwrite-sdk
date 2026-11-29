@@ -4,6 +4,8 @@ import type {
   AppwriteSessionService,
   EmailConfirmation,
   OAuthStart,
+  PasskeyFinish,
+  PasskeyStart,
   PasswordReset,
   PasswordResetByCode,
   PasswordSignIn,
@@ -39,6 +41,10 @@ export interface AppwriteAuthFlow {
   signUp(account: SignUp, options?: FlowOptions): Promise<Models.Session>;
   /** @see AppwriteSessionService.signInAsGuest */
   signInAsGuest(options?: FlowOptions): Promise<Models.Session>;
+  /** @see AppwriteSessionService.startPasskeySignIn */
+  startPasskeySignIn(options?: FlowOptions): Promise<PasskeyStart>;
+  /** @see AppwriteSessionService.completePasskeySignIn */
+  completePasskeySignIn(finish: PasskeyFinish, options?: FlowOptions): Promise<Models.Session>;
   /** @see AppwriteSessionService.createOAuthUrl */
   createOAuthUrl(start: OAuthStart): Promise<string>;
   /** @see AppwriteSessionService.completeOAuth */
@@ -101,6 +107,10 @@ export function bindAuthFlow(
       sessions.signInWithToken(request, token, unlessOptedOut(options)),
     signUp: async (account, options) => sessions.signUp(request, account, unlessOptedOut(options)),
     signInAsGuest: async (options) => sessions.signInAsGuest(request, unlessOptedOut(options)),
+    startPasskeySignIn: async (options) =>
+      sessions.startPasskeySignIn(request, unlessOptedOut(options)),
+    completePasskeySignIn: async (finish, options) =>
+      sessions.completePasskeySignIn(request, finish, unlessOptedOut(options)),
     createOAuthUrl: async (start) => sessions.createOAuthUrl(cookieResponse(), start),
     completeOAuth: async () => sessions.completeOAuth(request, sessionResponse()),
     signOut: async (options) => {

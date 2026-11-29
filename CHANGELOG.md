@@ -20,6 +20,8 @@ All notable changes to this package. The format follows
   (`accountLimit` option), and wrong codes are limited by `signInLimit`.
 - `signUp()` and `signInAsGuest()`, on the same two. New accounts are limited per IP address
   (`accountLimit.maxSignUps`).
+- Passkey sign-in (`startPasskeySignIn()`, `completePasskeySignIn()`), with the challenge tied to
+  the browser by a cookie. Refused passkeys count toward `signInLimit`.
 - `@AppwriteSession(Service)` builds an SDK service that acts as the signed-in user.
 - `paginate()` and `listAll()` for cursor pagination of any list method.
 - The auth guard and its decorators work in GraphQL resolvers and WebSocket gateways.
@@ -53,6 +55,7 @@ All notable changes to this package. The format follows
 - `FakeAppwrite.createToken()` takes the secret to issue.
 - `FakeAppwrite` handles email verification, password recovery and listing users, and records the
   emails in `emails`.
+- `FakeAppwrite.addPasskey()` and passkey sign-in on the fake.
 - Cross-origin protection for cookie sessions (`csrf` option), and `sessionCookieName: false`.
 - Startup warnings for plain `http` endpoints on public hosts, and for `selfSigned` in production.
 - `exposeError` option for the health check.

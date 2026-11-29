@@ -71,6 +71,8 @@ export {
   AppwriteSessionService,
   type EmailConfirmation,
   type OAuthStart,
+  type PasskeyFinish,
+  type PasskeyStart,
   type PasswordReset,
   type PasswordResetByCode,
   type PasswordSignIn,

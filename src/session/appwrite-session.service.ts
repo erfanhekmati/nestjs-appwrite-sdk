@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, UnauthorizedException } from '
 import {
   Account,
   AppwriteException,
+  type Client,
   ID,
   type Models,
   type OAuthProvider,
@@ -29,6 +30,8 @@ import { tooManyRequests } from './fixed-windows.js';
 
 /** Upper bound on the time between OAuth2 redirect and callback. */
 const OAUTH_STATE_TTL_SECONDS = 600;
+/** How long Appwrite keeps a passkey challenge. */
+const PASSKEY_CHALLENGE_TTL_SECONDS = 300;
 /**
  * Appwrite's magic URL and OAuth2 secrets are 64 letters and digits. Anything
  * else, such as a 6-digit code, is treated as short enough to guess.
@@ -56,6 +59,21 @@ export interface SignUp {
   email: string;
   password: string;
   name?: string;
+}
+
+export interface PasskeyStart {
+  /** Empty when it went into the cookie. */
+  challengeId: string;
+  /** For `PublicKeyCredential.parseRequestOptionsFromJSON()` in the browser. */
+  publicKey: object;
+  expire: string;
+}
+
+export interface PasskeyFinish {
+  /** `toJSON()` of the credential that `navigator.credentials.get()` returned. */
+  credential: object;
+  /** The ID from `startPasskeySignIn()`. Read only when no cookie is used. */
+  challengeId?: string;
 }
 
 export interface VerificationLink {
@@ -104,8 +122,8 @@ export interface OAuthStart {
 /**
  * Server-side sign-in following Appwrite's SSR model: sessions are created with
  * the API key (`sessions.write` scope) and the secret lives in an `HttpOnly`
- * cookie. Also sign-up, guests, email verification and password recovery, within
- * `accountLimit` and `signInLimit`.
+ * cookie. Also passkeys, sign-up, guests, email verification and password
+ * recovery, within `accountLimit` and `signInLimit`.
  *
  * When a response is passed, the cookie is set and the returned session has its
  * secret and provider tokens blanked, so it is safe to return from a route.
@@ -125,6 +143,11 @@ export class AppwriteSessionService {
     this.limiter = new AttemptLimiter(clients.options.signInLimit);
     this.codeLimiter = new AttemptLimiter(clients.options.signInLimit);
     this.accountLimiter = new AccountLimiter(clients.options.accountLimit);
+  }
+
+  /** Holds the passkey challenge ID between the start and the end of a sign-in. */
+  get passkeyCookieName(): string {
+    return `a_passkey_${this.clients.options.projectId}`;
   }
 
   /** Holds the OAuth2 `state` between redirect and callback. */
@@ -212,6 +235,72 @@ export class AppwriteSessionService {
     this.accountLimiter.countSignUp(ipOf(request));
     const appwrite = new Account(this.clients.createAdminClient(request));
     return this.finishSignIn(request, await appwrite.createAnonymousSession(), response);
+  }
+
+  /**
+   * Starts a sign-in with a passkey. With a response, the challenge ID goes into a
+   * 5-minute `HttpOnly` cookie, which ties it to this browser. Without one, it is
+   * returned.
+   *
+   * Appwrite doesn't rate-limit this for an API key, and neither does this method.
+   *
+   * @throws ForbiddenException on a cross-origin request
+   * @throws AppwriteException 501 `user_auth_method_unsupported` when the project
+   * has no passkeys set up
+   */
+  async startPasskeySignIn(request: RequestLike, response?: ResponseLike): Promise<PasskeyStart> {
+    this.assertSameOrigin(request);
+    const appwrite = new Account(this.passkeyClient(request));
+    const { $id: challengeId, publicKey, expire } = await appwrite.createPasskeyToken();
+    if (!response) return { challengeId, publicKey, expire };
+    appendSetCookie(
+      response,
+      serializeCookie(this.passkeyCookieName, challengeId, {
+        ...this.clients.options.cookie,
+        maxAge: PASSKEY_CHALLENGE_TTL_SECONDS,
+      }),
+    );
+    return { challengeId: '', publicKey, expire };
+  }
+
+  /**
+   * Finishes a passkey sign-in. With a response, the challenge ID comes from the
+   * cookie alone, and the session cookie is set. Refused passkeys count toward the
+   * `signInLimit` of the IP address. The session satisfies MFA.
+   *
+   * @throws ForbiddenException on a cross-origin request
+   * @throws BadRequestException without a challenge or a credential
+   * @throws HttpException 429 once `signInLimit` is reached
+   * @throws AppwriteException 401 `user_passkey_invalid` or `user_invalid_token`
+   */
+  async completePasskeySignIn(
+    request: RequestLike,
+    finish: PasskeyFinish,
+    response?: ResponseLike,
+  ): Promise<Models.Session> {
+    this.assertSameOrigin(request);
+    let challengeId: unknown = finish?.challengeId;
+    if (response) {
+      challengeId = readCookie(readHeader(request.headers ?? {}, 'cookie'), this.passkeyCookieName);
+      // Whatever happens next, as a challenge works once.
+      appendSetCookie(response, this.expiredCookie(this.passkeyCookieName));
+    }
+    if (typeof challengeId !== 'string' || !challengeId) {
+      throw new BadRequestException('The passkey sign-in has expired. Start it again.');
+    }
+    const credential: unknown = finish?.credential;
+    if (typeof credential !== 'object' || credential === null || Array.isArray(credential)) {
+      throw new BadRequestException('A passkey sign-in needs a credential.');
+    }
+
+    // Nobody is named yet, so what limits this is the count for the IP address.
+    const session = await this.limited(request, `passkey:${challengeId}`, async () => {
+      const appwrite = new Account(this.passkeyClient(request));
+      const token = await appwrite.updatePasskeyToken({ challengeId, credential });
+      // Straight from Appwrite, so exchanging it guesses nothing.
+      return appwrite.createSession({ userId: token.userId, secret: token.secret });
+    });
+    return this.finishSignIn(request, session, response);
   }
 
   /**
@@ -512,6 +601,17 @@ export class AppwriteSessionService {
     }
   }
 
+  /**
+   * An admin client for the passkey calls. Appwrite needs the page's `Origin` to
+   * use a `localhost` passkey; otherwise the project's relying party ID decides.
+   */
+  private passkeyClient(request: RequestLike): Client {
+    const client = this.clients.createAdminClient(request);
+    const origin = readHeader(request.headers ?? {}, 'origin');
+    if (origin && isLocalhost(origin)) client.addHeader('Origin', origin);
+    return client;
+  }
+
   private async findUserId(email: string): Promise<string | undefined> {
     const { users } = await new Users(this.clients.createAdminClient()).list({
       queries: [Query.equal('email', [email])],
@@ -644,6 +744,14 @@ function requireText<Field extends string>(
     values[field] = value;
   }
   return values;
+}
+
+function isLocalhost(origin: string): boolean {
+  try {
+    return new URL(origin).hostname === 'localhost';
+  } catch {
+    return false;
+  }
 }
 
 function ipOf(request: RequestLike): string {

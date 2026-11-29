@@ -1,6 +1,6 @@
 # Plan: `@AuthFlow()` and account flows
 
-Status: phases 0 to 4 implemented; phases 5 and 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Status: phases 0 to 5 implemented; phase 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
 Appwrite server source for 2.7.0 to 2.7.4.
 
 ## Goal
@@ -206,15 +206,24 @@ Changed while building:
 
 ### Phase 5: passkey sign-in
 
-- [ ] `startPasskeySignIn`: admin client. Stores the challenge ID in an `HttpOnly` cookie
+- [x] `startPasskeySignIn`: admin client. Stores the challenge ID in an `HttpOnly` cookie
       `a_passkey_<projectId>` for 5 minutes, or returns it only when `cookie: false`.
-- [ ] `completePasskeySignIn`: reads and clears that cookie, ignores `body.challengeId` in cookie mode,
+- [x] `completePasskeySignIn`: reads and clears that cookie, ignores `body.challengeId` in cookie mode,
       calls `updatePasskeyToken`, then reuses the token sign-in.
-- [ ] Forward `Origin` on both calls only when its host is `localhost`.
-- [ ] Document registering and deleting passkeys with `@AppwriteSession(Account)`. No new API.
+- [x] Forward `Origin` on both calls only when its host is `localhost`.
+- [x] Document registering and deleting passkeys with `@AppwriteSession(Account)`. No new API.
 
 Tests: no cookie means `400`; another browser's challenge is refused; a challenge works once; failures
 count per IP address; a non-localhost `Origin` is not forwarded.
+
+Changed while building:
+
+- The new session is created straight from Appwrite's token, so the limit on guesses at codes can't
+  block a passkey.
+- Refused passkeys count toward the sign-in limit of 50 per IP address, shared with other sign-ins.
+- In cookie mode, `startPasskeySignIn` returns an empty `challengeId`.
+- Registering on `localhost` with another relying party ID needs the `Origin` header added by hand.
+  The README says how.
 
 ### Phase 6: fake, docs, real server
 
@@ -232,6 +241,7 @@ count per IP address; a non-localhost `Origin` is not forwarded.
 - **Timing:** sending to a known email may take slightly longer than to an unknown one. Not hidden.
   Completing with a code makes the same calls for both.
 - **Sign-up** reveals taken emails, because it signs the user in at once.
+- **Passkey challenges:** starting a sign-in isn't limited, by Appwrite or the package.
 - **Local limits** are per process until the shared store exists. For completions, Appwrite's own
   per-user limit covers all instances, unless the server has `_APP_OPTIONS_ABUSE=disabled`.
 - **Lockout:** someone can use up a user's code attempts. The user can wait out the window or use the

@@ -800,6 +800,7 @@ How the counting works:
 - The per-user count means that someone who knows a user ID can block that user's code sign-ins until
   the window ends. Passwords, magic links and OAuth2 aren't affected.
 - Wrong password reset codes have the same limits, counted apart from sign-ins.
+- Refused passkeys count toward the 50 per IP address.
 - From version 2.7.2, Appwrite also limits some code checks itself, token sign-in among them, even
   with an API key. Earlier versions don't.
 - The limit uses `req.ip`. Behind a proxy, tell your adapter to trust it (Express `trust proxy`,
@@ -1004,6 +1005,93 @@ It refuses cross-origin requests and allows 20 new accounts per IP address per h
 
 A guest keeps their data when they later add an email and password with `account.updateEmail()` on a
 signed-in route.
+
+### Passkeys
+
+Signing in takes two routes. Registering and removing passkeys uses the SDK as the signed-in user.
+
+```ts
+// passkeys.controller.ts
+import { Body, Controller, Delete, Get, HttpCode, Param, Post } from '@nestjs/common';
+import {
+  type AppwriteAuthFlow,
+  AppwriteSession,
+  AuthFlow,
+  type PasskeyFinish,
+  Public,
+  RequireRecentSignIn,
+} from 'nestjs-appwrite-sdk';
+import { Account, ID } from 'node-appwrite';
+
+@Controller('auth/passkeys')
+export class PasskeysController {
+  @Public()
+  @Post('sign-in/start')
+  startSignIn(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.startPasskeySignIn(); // sets the challenge cookie
+  }
+
+  @Public()
+  @Post('sign-in')
+  signIn(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: PasskeyFinish) {
+    return flow.completePasskeySignIn(body); // sets the session cookie
+  }
+
+  @Get()
+  list(@AppwriteSession(Account) account: Account) {
+    return account.listPasskeys();
+  }
+
+  @RequireRecentSignIn({ minutes: 10 }) // Appwrite asks for a sign-in in the last 10 minutes
+  @Post('register/start')
+  startRegistration(@AppwriteSession(Account) account: Account, @Body('name') name: string) {
+    return account.createPasskey({ passkeyId: ID.unique(), name });
+  }
+
+  @Post('register')
+  register(
+    @AppwriteSession(Account) account: Account,
+    @Body() body: { passkeyId: string; credential: object },
+  ) {
+    const { passkeyId, credential } = body;
+    return account.updatePasskeyVerification({ passkeyId, credential });
+  }
+
+  @RequireRecentSignIn({ minutes: 10 })
+  @Delete(':passkeyId')
+  @HttpCode(204)
+  async remove(@AppwriteSession(Account) account: Account, @Param('passkeyId') passkeyId: string) {
+    await account.deletePasskey({ passkeyId });
+  }
+}
+```
+
+In the browser, turn `publicKey` into a credential and send it back. Here `post()` stands for your
+own JSON request that includes cookies:
+
+```ts
+const { publicKey } = await post('/auth/passkeys/sign-in/start');
+const credential = (await navigator.credentials.get({
+  publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
+})) as PublicKeyCredential;
+await post('/auth/passkeys/sign-in', { credential: credential.toJSON() });
+```
+
+To register, pass the `publicKey` from `register/start` to
+`PublicKeyCredential.parseCreationOptionsFromJSON()` and `navigator.credentials.create()`, then send
+`passkeyId` and `credential.toJSON()` to `register`.
+
+- **Setup:** set a relying party ID in the project's passkey policy, and add your web app's domain as
+  a platform.
+- **Challenge:** it lives in an `HttpOnly` cookie for 5 minutes, works once and only in the browser
+  that started it. Apps without cookies pass `{ cookie: false }` to both calls and send back the
+  `challengeId` themselves.
+- **Limits:** refused passkeys count toward the [limit](#brute-force-protection) of 50 failures per IP
+  address. Starting a sign-in isn't limited, so put `ThrottlerGuard` on that route.
+- **MFA:** a passkey sign-in satisfies it.
+- **Localhost:** the sign-in routes pass a `localhost` page's `Origin` to Appwrite. The registration
+  routes don't. If your relying party ID isn't `localhost`, add it there while developing:
+  `account.client.addHeader('Origin', 'http://localhost:3000')`.
 
 ## Multi-factor authentication
 
@@ -1827,6 +1915,7 @@ it('knows the caller', async () => {
 | `createSession(userId, secret?, overrides?)` | Returns a session secret, e.g. with `$createdAt` or `factors` |
 | `createJwt(userId)`                          | Returns a JWT                                                 |
 | `createToken(userId, secret?)`               | Returns a one-time token secret                               |
+| `addPasskey(userId)`                         | Returns a credential that signs the user in                   |
 | `emails` / `recoveryCode`                    | The verification and recovery emails "sent", and their code   |
 | `addMembership(userId, teamId, roles?)`      | Adds a team membership                                        |
 | `addRow(db, table, data, permissions?)`      | Seeds a row; `rows(db, table)` reads them back                |
@@ -1838,9 +1927,9 @@ it('knows the caller', async () => {
 What the fake supports:
 
 - **Endpoints:** `/ping`; the account (create, get, memberships, email and password, token and
-  anonymous sign-in, OAuth2 tokens, getting and deleting a session, MFA factors and challenges, email
-  verification, password recovery); users (get, list, create a JWT); deleting all project sessions;
-  TablesDB rows (create, get, list, update, upsert, delete) with transactions.
+  anonymous sign-in, passkey and OAuth2 tokens, getting and deleting a session, MFA factors and
+  challenges, email verification, password recovery); users (get, list, create a JWT); deleting all
+  project sessions; TablesDB rows (create, get, list, update, upsert, delete) with transactions.
 - **MFA:** a session of a user with `mfa: true` is pending until it has two factors.
 - **Queries:** `equal`, `notEqual`, `lessThan`, `lessThanEqual`, `greaterThan`, `greaterThanEqual`,
   `between`, `isNull`, `isNotNull`, `startsWith`, `endsWith`, `contains`, `limit`, `offset`,
@@ -1869,8 +1958,9 @@ What the fake supports:
 
 - [ ] Use [`helmet`](https://docs.nestjs.com/security/helmet) and an explicit CORS setup.
 - [ ] Set `trust proxy` correctly behind a load balancer, so `req.ip` is the client's address.
-- [ ] Rate-limit sign-in, sign-up and every route that sends email or SMS. Register `ThrottlerGuard`
-      **before** `AppwriteAuthGuard`, since each request with credentials calls Appwrite.
+- [ ] Rate-limit sign-in, sign-up, the start of a passkey sign-in and every route that sends email or
+      SMS. Register `ThrottlerGuard` **before** `AppwriteAuthGuard`, since each request with
+      credentials calls Appwrite.
 - [ ] Keep the API key in the environment, with only the scopes you use.
 - [ ] Validate request bodies with a `ValidationPipe`.
 - [ ] Keep `GET` routes free of side effects.
