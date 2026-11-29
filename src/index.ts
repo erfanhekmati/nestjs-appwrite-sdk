@@ -73,6 +73,8 @@ export {
   type PasswordSignIn,
   type TokenSignIn,
 } from './session/appwrite-session.service.js';
+export { type AppwriteAuthFlow, type FlowOptions, bindAuthFlow } from './session/auth-flow.js';
+export { AuthFlow } from './session/auth-flow.decorator.js';
 export {
   type AppwriteCookieOptions,
   type ResponseLike,

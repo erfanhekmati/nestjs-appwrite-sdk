@@ -26,7 +26,7 @@ jobs:
       - run: npm ci
       - name: Use NestJS ${{ matrix.nest }}
         if: matrix.nest == '11'
-        run: npm install --no-save @nestjs/common@^11 @nestjs/core@^11 @nestjs/platform-express@^11 @nestjs/testing@^11
+        run: npm install --no-save @nestjs/common@^11 @nestjs/core@^11 @nestjs/platform-express@^11 @nestjs/platform-fastify@^11 @nestjs/testing@^11
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check

@@ -13,6 +13,8 @@ All notable changes to this package. The format follows
 - Failed sign-ins are limited per IP address and account (`signInLimit` option), and guesses at
   one-time codes also per user across IP addresses. Attempts sent in parallel can't get past the
   limit.
+- `@AuthFlow()` signs users in and out without `@Req()` or `@Res()`, in HTTP routes (Express and
+  Fastify) and GraphQL resolvers. `bindAuthFlow()` does the same for middleware and the like.
 - `@AppwriteSession(Service)` builds an SDK service that acts as the signed-in user.
 - `paginate()` and `listAll()` for cursor pagination of any list method.
 - The auth guard and its decorators work in GraphQL resolvers and WebSocket gateways.

@@ -1,5 +1,6 @@
 import type { ExecutionContext } from '@nestjs/common';
 import type { RequestHeaders, RequestLike } from '../client/request-credentials.js';
+import type { ResponseLike } from '../session/cookies.js';
 
 export interface RequestTarget {
   request: RequestLike;
@@ -68,6 +69,22 @@ export function requestFromContext(context: ExecutionContext): RequestTarget | n
     }
   }
 
+  return null;
+}
+
+/**
+ * The response of an HTTP route or GraphQL resolver. `null` for other transports,
+ * and for a GraphQL context that has neither `res` nor `reply`.
+ */
+export function responseFromContext(context: ExecutionContext): ResponseLike | null {
+  const type = context.getType<string>();
+  if (type === 'http') {
+    return context.switchToHttp().getResponse<Maybe<ResponseLike>>() ?? null;
+  }
+  if (type === 'graphql') {
+    const gql = context.getArgByIndex<Maybe<{ res?: ResponseLike; reply?: ResponseLike }>>(2);
+    return gql?.res ?? gql?.reply ?? null;
+  }
   return null;
 }
 

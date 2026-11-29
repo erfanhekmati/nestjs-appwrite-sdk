@@ -1,6 +1,6 @@
 # Plan: `@AuthFlow()` and account flows
 
-Status: phase 0 implemented; phases 1 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Status: phases 0 and 1 implemented; phases 2 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
 Appwrite server source for 2.7.0 to 2.7.4.
 
 ## Goal
@@ -115,16 +115,25 @@ Changed while building:
 
 ### Phase 1: `@AuthFlow()`
 
-- [ ] `src/auth/request-context.ts`: add `responseFromContext()`. HTTP: the response. GraphQL:
+- [x] `src/auth/request-context.ts`: add `responseFromContext()`. HTTP: the response. GraphQL:
       `context.res` or `context.reply`. Otherwise `null`.
-- [ ] `src/session/auth-flow.ts`: the interface, the bound implementation and a `bindAuthFlow()` helper.
-- [ ] `src/session/auth-flow.decorator.ts`: the decorator and pipe. It injects
+- [x] `src/session/auth-flow.ts`: the interface, the bound implementation and a `bindAuthFlow()` helper.
+- [x] `src/session/auth-flow.decorator.ts`: the decorator and pipe. It injects
       `getAppwriteSessionServiceToken(connection)`.
-- [ ] Export from `src/index.ts`. Use in WebSocket and microservice handlers throws a setup error.
+- [x] Export from `src/index.ts`. Use in WebSocket and microservice handlers throws a setup error.
 
 Tests: interceptors still run; `@Redirect()` with a cookie; a global pipe sees `Object`; GraphQL with
 and without `res`; a named connection; cookie mode without a response throws and leaks no secret; a
 Fastify app, since CI runs only Express today (adds `@nestjs/platform-fastify` as a dev dependency).
+
+Changed while building:
+
+- `signOut()` takes `FlowOptions` too. In cookie mode without a response it throws like the others;
+  with `{ cookie: false }`, or with `sessionCookieName: false`, it needs no response.
+- With `sessionCookieName: false`, a cookie sign-in throws before Appwrite is called. The service
+  creates the session first and then fails.
+- CI's NestJS 11 job installs `@nestjs/platform-fastify@^11` as well.
+- README examples still show `@Req()` and `@Res()` until phase 6.
 
 ### Phase 2: limits and cache eviction
 
