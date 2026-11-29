@@ -2052,6 +2052,24 @@ What the fake supports:
 - [ ] Make webhook handlers idempotent.
 - [ ] Leave `auth.cacheTtl` at `0` unless you accept that losing access will lag.
 
+### Known limits
+
+- **Not yet checked on a real server:** the account flows are tested against the fake server and
+  designed from the source of Appwrite 2.7. `scripts/verify-appwrite.mjs` in the repository checks
+  them against a real one.
+- **Per process:** the limits and the user cache aren't shared between instances. Appwrite's own limit
+  on completing a recovery or verification does cover them all, unless the server runs with
+  `_APP_OPTIONS_ABUSE=disabled`.
+- **Reset codes:** someone who knows an email address can use up its code attempts. The user can wait
+  15 minutes, or reset by link.
+- **Emails:** they can also use up its hourly recovery and verification emails, so no more arrive
+  until the window ends.
+- **Visible accounts:** sign-up answers `409` for a taken email. Sending a recovery email to a known
+  address may also take slightly longer than to an unknown one.
+- **Passkeys:** neither Appwrite nor the package limits starting a sign-in.
+- **Unknown API key:** clients get Appwrite's `401 user_unauthorized`, not `502`, because Appwrite
+  uses the same error type for denied file access.
+
 ## Troubleshooting
 
 | You see                                                       | Cause and fix                                                                                              |
