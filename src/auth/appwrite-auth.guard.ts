@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import type { Models } from 'node-appwrite';
 import {
   type AppwriteAuthContext,
   AppwriteAuthService,
@@ -13,13 +14,19 @@ import {
 } from './appwrite-auth.service.js';
 import { requestFromContext } from './request-context.js';
 import type { RequestLike } from '../client/request-credentials.js';
+import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
+import { isAppwriteId } from '../permissions.js';
 import {
+  APPWRITE_DENY_ANONYMOUS_KEY,
   APPWRITE_LABELS_KEY,
   APPWRITE_OPTIONAL_AUTH_KEY,
   APPWRITE_PENDING_MFA_KEY,
   APPWRITE_PUBLIC_KEY,
+  APPWRITE_RECENT_SIGN_IN_KEY,
   APPWRITE_TEAMS_KEY,
+  APPWRITE_TEAM_PARAMS_KEY,
   APPWRITE_VERIFIED_EMAIL_KEY,
+  type TeamParamRequirement,
   type TeamRequirement,
   setAppwriteAuthContext,
 } from './auth.decorators.js';
@@ -28,6 +35,10 @@ interface Requirements {
   verifiedEmail: boolean;
   labelSets: string[][];
   teams: TeamRequirement[];
+  teamParams: TeamParamRequirement[];
+  denyAnonymous: boolean;
+  /** Age limits in minutes, all of which apply. */
+  signInAges: number[];
 }
 
 /**
@@ -51,7 +62,10 @@ export class AppwriteAuthGuard implements CanActivate {
     const restricted =
       requirements.verifiedEmail ||
       requirements.labelSets.length > 0 ||
-      requirements.teams.length > 0;
+      requirements.teams.length > 0 ||
+      requirements.teamParams.length > 0 ||
+      requirements.denyAnonymous ||
+      requirements.signInAges.length > 0;
 
     // Requirements outrank @Public()/@OptionalAuth(), so a public controller
     // can't expose a restricted handler. @AllowPendingMfa() outranks them too:
@@ -120,7 +134,7 @@ export class AppwriteAuthGuard implements CanActivate {
       return true;
     }
 
-    await this.authorize(auth, requirements);
+    await this.authorize(auth, requirements, context);
     setAppwriteAuthContext(holder, auth);
     return true;
   }
@@ -135,10 +149,23 @@ export class AppwriteAuthGuard implements CanActivate {
         this.reflector.getAllAndMerge<string[][]>(APPWRITE_LABELS_KEY, targets) ?? []
       ).filter((labels) => labels.length > 0),
       teams: this.reflector.getAllAndMerge<TeamRequirement[]>(APPWRITE_TEAMS_KEY, targets) ?? [],
+      teamParams:
+        this.reflector.getAllAndMerge<TeamParamRequirement[]>(APPWRITE_TEAM_PARAMS_KEY, targets) ??
+        [],
+      denyAnonymous: !!this.reflector.getAllAndOverride<boolean>(
+        APPWRITE_DENY_ANONYMOUS_KEY,
+        targets,
+      ),
+      signInAges:
+        this.reflector.getAllAndMerge<number[]>(APPWRITE_RECENT_SIGN_IN_KEY, targets) ?? [],
     };
   }
 
-  private async authorize(auth: AppwriteAuthContext, requirements: Requirements): Promise<void> {
+  private async authorize(
+    auth: AppwriteAuthContext,
+    requirements: Requirements,
+    context: ExecutionContext,
+  ): Promise<void> {
     if (requirements.verifiedEmail && !auth.user.emailVerification) {
       throw new ForbiddenException('Verify your email address to continue');
     }
@@ -149,9 +176,24 @@ export class AppwriteAuthGuard implements CanActivate {
       }
     }
 
-    if (requirements.teams.length) {
+    if (requirements.denyAnonymous && (await isAnonymous(auth))) {
+      throw new ForbiddenException('Create an account to continue');
+    }
+
+    if (requirements.signInAges.length) {
+      await requireRecentSignIn(auth, Math.min(...requirements.signInAges));
+    }
+
+    const teams = [
+      ...requirements.teams,
+      ...requirements.teamParams.map(({ param, roles }) => ({
+        teamId: teamIdFrom(context, param),
+        roles,
+      })),
+    ];
+    if (teams.length) {
       const memberships = await auth.memberships();
-      for (const { teamId, roles } of requirements.teams) {
+      for (const { teamId, roles } of teams) {
         const ok = memberships.some(
           (m) =>
             m.teamId === teamId &&
@@ -163,4 +205,57 @@ export class AppwriteAuthGuard implements CanActivate {
       }
     }
   }
+}
+
+/** The current session, or `null` when Appwrite won't show it for these credentials. */
+async function readSession(auth: AppwriteAuthContext): Promise<Models.Session | null> {
+  try {
+    return await auth.session();
+  } catch (error) {
+    // Anything else, such as an outage, is reported as itself.
+    if (isAppwriteException(error) && (error.code === 401 || error.code === 404)) return null;
+    throw error;
+  }
+}
+
+async function isAnonymous(auth: AppwriteAuthContext): Promise<boolean> {
+  // An upgraded account keeps its anonymous session, so contact details come first.
+  if (auth.user.email || auth.user.phone) return false;
+  const session = await readSession(auth);
+  return !session || session.provider === 'anonymous';
+}
+
+async function requireRecentSignIn(auth: AppwriteAuthContext, minutes: number): Promise<void> {
+  const session = auth.credentials.type === 'session' ? await readSession(auth) : null;
+  const age = session ? Date.now() - Date.parse(session.$createdAt) : Number.NaN;
+  // Negated so that an unknown age (NaN) is refused.
+  if (!(age <= minutes * 60_000)) {
+    throw new ForbiddenException({
+      statusCode: 403,
+      error: 'Forbidden',
+      message: 'Sign in again to continue',
+      code: 'recent_sign_in_required',
+    });
+  }
+}
+
+function teamIdFrom(context: ExecutionContext, param: string): string {
+  const type = context.getType<string>();
+  const source: unknown =
+    type === 'http'
+      ? context.switchToHttp().getRequest<{ params?: unknown }>().params
+      : type === 'graphql'
+        ? context.getArgByIndex(1)
+        : context.switchToWs().getData();
+  const present = typeof source === 'object' && source !== null && Object.hasOwn(source, param);
+  if (!present && type === 'http') {
+    throw new Error(
+      `nestjs-appwrite-sdk: @RequireTeamFromParam('${param}') found no ":${param}" in the route.`,
+    );
+  }
+  const value = present ? (source as Record<string, unknown>)[param] : undefined;
+  if (!isAppwriteId(value)) {
+    throw new ForbiddenException('You do not have access to this resource');
+  }
+  return value;
 }

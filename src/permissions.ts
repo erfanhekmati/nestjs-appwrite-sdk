@@ -4,9 +4,13 @@ import { Permission, Role } from 'node-appwrite';
 const APPWRITE_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/;
 const ROLE_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/;
 
+export function isAppwriteId(value: unknown): value is string {
+  return typeof value === 'string' && APPWRITE_ID.test(value);
+}
+
 function assertId(value: string, what: string): void {
   // Rejects input like `x"), read("any` that would inject extra roles.
-  if (typeof value !== 'string' || !APPWRITE_ID.test(value)) {
+  if (!isAppwriteId(value)) {
     throw new Error(`nestjs-appwrite-sdk: ${JSON.stringify(value)} is not a valid ${what}.`);
   }
 }

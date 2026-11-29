@@ -9,6 +9,7 @@ import {
   AppwriteClientFactory,
   OptionalAuth,
   RequireLabels,
+  RequireTeamFromParam,
   getAppwriteAuthContext,
 } from '../src/index.js';
 import { FakeAppwrite } from '../src/testing/index.js';
@@ -18,10 +19,12 @@ class Handlers {
   admin() {}
   mfa() {}
   feed() {}
+  team() {}
 }
 for (const [name, decorator] of [
   ['mfa', AllowPendingMfa()],
   ['feed', OptionalAuth()],
+  ['team', RequireTeamFromParam('teamId')],
 ] as const) {
   decorator(Handlers.prototype, name, Object.getOwnPropertyDescriptor(Handlers.prototype, name)!);
 }
@@ -117,6 +120,27 @@ describe('AppwriteAuthGuard on other transports', () => {
   describe('WebSocket', () => {
     const socketIo = (headers: Record<string, string>) => ({
       handshake: { headers, address: '10.0.0.1' },
+    });
+
+    it('reads a team ID from the message payload or GraphQL arguments', async () => {
+      fake.addMembership('gus', 'acme');
+      const socket = () => ({ handshake: { headers: { 'x-appwrite-session': secret } } });
+      const ws = (data: unknown) =>
+        guard.canActivate(contextOf('ws', [socket(), data], Handlers.prototype.team));
+      await expect(ws({ teamId: 'acme' })).resolves.toBe(true);
+      for (const data of [{ teamId: 'globex' }, { teamId: ['acme'] }, {}, 'acme', undefined]) {
+        await expect(ws(data)).resolves.toBe(false);
+      }
+
+      const gql = (args: object) => {
+        const req = { headers: { 'x-appwrite-session': secret } };
+        return guard.canActivate(
+          contextOf('graphql', [undefined, args, { req }], Handlers.prototype.team),
+        );
+      };
+      await expect(gql({ teamId: 'acme' })).resolves.toBe(true);
+      await expect(gql({ teamId: 'globex' })).rejects.toThrow(ForbiddenException);
+      await expect(gql({ input: { teamId: 'acme' } })).rejects.toThrow(ForbiddenException);
     });
 
     it('drops a pending MFA client when the socket’s next message is checked', async () => {

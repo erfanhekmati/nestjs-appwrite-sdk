@@ -12,6 +12,9 @@ export const APPWRITE_PENDING_MFA_KEY = 'nestjs-appwrite-sdk:pending-mfa';
 export const APPWRITE_LABELS_KEY = 'nestjs-appwrite-sdk:labels';
 export const APPWRITE_TEAMS_KEY = 'nestjs-appwrite-sdk:teams';
 export const APPWRITE_VERIFIED_EMAIL_KEY = 'nestjs-appwrite-sdk:verified-email';
+export const APPWRITE_TEAM_PARAMS_KEY = 'nestjs-appwrite-sdk:team-params';
+export const APPWRITE_DENY_ANONYMOUS_KEY = 'nestjs-appwrite-sdk:deny-anonymous';
+export const APPWRITE_RECENT_SIGN_IN_KEY = 'nestjs-appwrite-sdk:recent-sign-in';
 
 /** Property under which the guard stores the auth context on the request or socket. */
 export const APPWRITE_AUTH_CONTEXT = Symbol.for('nestjs-appwrite-sdk:auth-context');
@@ -19,6 +22,13 @@ const PENDING_MFA_CLIENT = Symbol.for('nestjs-appwrite-sdk:pending-mfa-client');
 
 export interface TeamRequirement {
   teamId: string;
+  /** Any of these roles qualifies. Empty means any confirmed member. */
+  roles: string[];
+}
+
+export interface TeamParamRequirement {
+  /** Name of the route parameter, GraphQL argument or message field holding the team ID. */
+  param: string;
   /** Any of these roles qualifies. Empty means any confirmed member. */
   roles: string[];
 }
@@ -75,6 +85,44 @@ export const RequireTeam = (teamId: string, ...roles: string[]): MethodDecorator
 
 export const RequireVerifiedEmail = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_VERIFIED_EMAIL_KEY, true);
+
+/**
+ * Like `@RequireTeam()`, for a team named by the request: `param` is a route
+ * parameter (HTTP), a top-level argument (GraphQL) or a field of the message
+ * (WebSocket). The caller chooses that value, so the handler must act on this
+ * same one, and rows still need their own permissions.
+ */
+export function RequireTeamFromParam(
+  param: string,
+  ...roles: string[]
+): MethodDecorator & ClassDecorator {
+  if (!param) {
+    throw new Error('nestjs-appwrite-sdk: @RequireTeamFromParam() needs a parameter name.');
+  }
+  return appendRequirement<TeamParamRequirement>(APPWRITE_TEAM_PARAMS_KEY, { param, roles });
+}
+
+/**
+ * Refuses anonymous accounts: those with no email or phone whose session is
+ * anonymous, or can't be read.
+ */
+export const DenyAnonymous = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(APPWRITE_DENY_ANONYMOUS_KEY, true);
+
+/**
+ * Requires a session created within the last `minutes`; the strictest limit that
+ * applies wins. JWTs are refused, as they don't show when the user signed in.
+ */
+export function RequireRecentSignIn(options: {
+  minutes: number;
+}): MethodDecorator & ClassDecorator {
+  const { minutes } = options;
+  // A limit such as NaN would otherwise surface only when a request arrives.
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    throw new Error('nestjs-appwrite-sdk: @RequireRecentSignIn() needs a positive "minutes".');
+  }
+  return appendRequirement(APPWRITE_RECENT_SIGN_IN_KEY, minutes);
+}
 
 type RequestWithAuth = {
   [APPWRITE_AUTH_CONTEXT]?: AppwriteAuthContext | null;

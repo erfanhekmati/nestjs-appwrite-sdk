@@ -220,25 +220,29 @@ for a [second factor still pending](#multi-factor-sign-in).
 
 ### Route decorators
 
-| Decorator                          | Effect                                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------------------------------- |
-| `@Public()`                        | No credentials are checked.                                                                 |
-| `@OptionalAuth()`                  | Signs the user in when the credentials are valid; otherwise the request goes on as a guest. |
-| `@RequireLabels('admin', 'staff')` | The user needs at least one of these labels.                                                |
-| `@RequireTeam('editors', 'owner')` | The user needs a confirmed membership of the team, with one of the roles if you list any.   |
-| `@RequireVerifiedEmail()`          | The user's email must be verified.                                                          |
-| `@AllowPendingMfa()`               | Also lets in a session whose second factor is pending ([details](#multi-factor-sign-in)).   |
+| Decorator                               | Effect                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `@Public()`                             | No credentials are checked.                                                                 |
+| `@OptionalAuth()`                       | Signs the user in when the credentials are valid; otherwise the request goes on as a guest. |
+| `@RequireLabels('admin', 'staff')`      | The user needs at least one of these labels.                                                |
+| `@RequireTeam('editors', 'owner')`      | The user needs a confirmed membership of the team, with one of the roles if you list any.   |
+| `@RequireVerifiedEmail()`               | The user's email must be verified.                                                          |
+| `@RequireTeamFromParam('teamId')`       | Like `@RequireTeam()`, for a team [named by the request](#a-team-from-the-request).         |
+| `@RequireRecentSignIn({ minutes: 10 })` | The user must have [signed in recently](#sensitive-actions).                                |
+| `@DenyAnonymous()`                      | Refuses [anonymous accounts](#anonymous-accounts).                                          |
+| `@AllowPendingMfa()`                    | Also lets in a session whose second factor is pending ([details](#multi-factor-sign-in)).   |
 
 Each decorator works on a handler or on a controller. Every requirement that applies must be met:
 those stacked on the same handler or controller, those on both the class and the handler, and
 those a controller inherits from its parent class. So two `@RequireTeam()` lines need membership of
 both teams. To accept any one of several labels or roles, list them in one decorator.
 
-**Requirements always apply.** A route with `@RequireLabels()`, `@RequireTeam()` or
-`@RequireVerifiedEmail()` on its handler or its class needs a signed-in user who meets them. That
-holds even when the route is also marked `@Public()`, `@OptionalAuth()` or `@AllowPendingMfa()`.
-So a public controller can't accidentally open an admin route inside it. Put routes that must stay
-open in a controller without requirements.
+**Requirements always apply.** The requirements are `@RequireLabels()`, `@RequireTeam()`,
+`@RequireTeamFromParam()`, `@RequireVerifiedEmail()`, `@RequireRecentSignIn()` and
+`@DenyAnonymous()`. A route with any of them on its handler or its class needs a signed-in user who
+meets them. That holds even when the route is also marked `@Public()`, `@OptionalAuth()` or
+`@AllowPendingMfa()`. So a public controller can't accidentally open an admin route inside it. Put
+routes that must stay open in a controller without requirements.
 
 ### Reading the user in a route
 
@@ -282,6 +286,64 @@ export class NotesController {
 
 `@UserTable('main', 'notes')` gives you a [`TableRepository`](#tables) that acts as the user. All of
 these throw a clear error if the guard didn't run on the route.
+
+### A team from the request
+
+When each customer is a team, the team ID comes with the request:
+
+```ts
+import { Controller, Delete, Param } from '@nestjs/common';
+import { RequireTeamFromParam } from 'nestjs-appwrite-sdk';
+
+@Controller('orgs')
+export class OrgsController {
+  @RequireTeamFromParam('teamId', 'owner') // roles are optional
+  @Delete(':teamId')
+  remove(@Param('teamId') teamId: string) {
+    // The user is a confirmed owner of this team.
+  }
+}
+```
+
+The name is a route parameter for HTTP, a top-level argument for GraphQL, and a field of the message
+payload for WebSockets. A missing or malformed ID is refused. An HTTP route without that parameter
+is a setup mistake, so it gets `500` with an explanation in the log.
+
+The caller chooses this ID. Act on the same value the guard checked, never on a team ID from the
+body. Passing the check doesn't show that a row or file belongs to the team, so keep
+[permissions](#permissions) on your data.
+
+### Sensitive actions
+
+`@RequireRecentSignIn()` keeps an old or stolen session from doing lasting damage:
+
+```ts
+@RequireRecentSignIn({ minutes: 10 })
+@Delete('account')
+deleteAccount() {}
+```
+
+An older session gets `403` with `"code": "recent_sign_in_required"`. Your frontend then asks the
+user to sign in again, which starts a new session. When several limits apply, the strictest wins.
+
+- The age counts from when the session was created. Refreshing it or answering an MFA challenge
+  doesn't reset it.
+- JWTs are refused, since they don't show when the user signed in.
+- Each request to such a route reads the session from Appwrite, even with `auth.cacheTtl` on.
+
+### Anonymous accounts
+
+An anonymous user counts as signed in. `@DenyAnonymous()` refuses them with `403`:
+
+```ts
+@DenyAnonymous()
+@Post('checkout')
+checkout() {}
+```
+
+A user with an email or phone passes without an extra call, including a guest who has since added
+one. Otherwise the guard reads the session, and refuses it when it's anonymous or can't be read.
+With `auth.cacheTtl` on, a guest who adds an email can stay refused for that long.
 
 ### Multi-factor sign-in
 

@@ -27,6 +27,9 @@ All notable changes to this package. The format follows
   tests.
 - NestJS 11 support.
 - `@AllowPendingMfa()` for the routes that finish multi-factor sign-in.
+- `@RequireTeamFromParam()` checks membership of a team named by the request.
+- `@RequireRecentSignIn()` asks for a fresh session before sensitive actions.
+- `@DenyAnonymous()` refuses anonymous accounts.
 - `auth.session()` on the auth context loads the current session.
 - `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the
