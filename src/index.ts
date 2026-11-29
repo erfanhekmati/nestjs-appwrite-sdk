@@ -111,6 +111,7 @@ export {
 export { AppwriteAuthGuard } from './auth/appwrite-auth.guard.js';
 export {
   APPWRITE_AUTH_CONTEXT,
+  AllowPendingMfa,
   AppwriteAuth,
   AppwriteSession,
   CurrentUser,

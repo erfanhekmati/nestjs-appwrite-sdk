@@ -1,4 +1,4 @@
-import { Account, Client, ID, Query, TablesDB } from 'node-appwrite';
+import { Account, AuthenticationFactor, Client, ID, Query, TablesDB } from 'node-appwrite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeAppwrite } from '../src/testing/index.js';
 
@@ -116,6 +116,38 @@ describe('FakeAppwrite', () => {
     expect(session.userId).toBe('u2');
     await expect(account.createSession({ userId: 'u2', secret })).rejects.toMatchObject({
       code: 401,
+    });
+  });
+
+  const asSession = (secret: string) => new Client().setEndpoint(fake.endpoint).setSession(secret);
+
+  it('holds back a session until its second factor', async () => {
+    fake.addUser({ $id: 'u3', mfa: true });
+    const client = asSession(fake.createSession('u3'));
+    const account = new Account(client);
+    const pending = { code: 401, type: 'user_more_factors_required' };
+    await expect(account.get()).rejects.toMatchObject(pending);
+    await expect(account.getSession({ sessionId: 'current' })).rejects.toMatchObject(pending);
+    await expect(new TablesDB(client).listRows(db)).rejects.toMatchObject(pending);
+
+    await expect(account.listMFAFactors()).resolves.toMatchObject({ totp: true });
+    const challenge = await account.createMFAChallenge({ factor: AuthenticationFactor.Totp });
+    const session = await account.updateMFAChallenge({
+      challengeId: challenge.$id,
+      otp: fake.mfaCode,
+    });
+    expect(session.factors).toHaveLength(2);
+    await expect(account.get()).resolves.toMatchObject({ $id: 'u3' });
+  });
+
+  it('creates anonymous sessions', async () => {
+    const session = await new Account(admin).createAnonymousSession();
+    expect(session.provider).toBe('anonymous');
+    const account = new Account(asSession(session.secret));
+    await expect(account.get()).resolves.toMatchObject({ email: '', phone: '' });
+    await expect(account.getSession({ sessionId: 'current' })).resolves.toMatchObject({
+      $id: session.$id,
+      secret: '',
     });
   });
 

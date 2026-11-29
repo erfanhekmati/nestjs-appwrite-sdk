@@ -6,12 +6,17 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { type AppwriteAuthContext, AppwriteAuthService } from './appwrite-auth.service.js';
+import {
+  type AppwriteAuthContext,
+  AppwriteAuthService,
+  isMfaPending,
+} from './appwrite-auth.service.js';
 import { requestFromContext } from './request-context.js';
 import type { RequestLike } from '../client/request-credentials.js';
 import {
   APPWRITE_LABELS_KEY,
   APPWRITE_OPTIONAL_AUTH_KEY,
+  APPWRITE_PENDING_MFA_KEY,
   APPWRITE_PUBLIC_KEY,
   APPWRITE_TEAMS_KEY,
   APPWRITE_VERIFIED_EMAIL_KEY,
@@ -29,8 +34,9 @@ interface Requirements {
  * Authenticates HTTP, GraphQL and WebSocket requests against the default
  * connection. Register as `APP_GUARD` so routes are closed by default.
  *
- * Requirement decorators always apply, even alongside `@Public()` or
- * `@OptionalAuth()`. Other transports (microservices) are denied unless public.
+ * Requirement decorators always apply, even alongside `@Public()`,
+ * `@OptionalAuth()` or `@AllowPendingMfa()`. Other transports (microservices)
+ * are denied unless public.
  */
 @Injectable()
 export class AppwriteAuthGuard implements CanActivate {
@@ -48,8 +54,15 @@ export class AppwriteAuthGuard implements CanActivate {
       requirements.teams.length > 0;
 
     // Requirements outrank @Public()/@OptionalAuth(), so a public controller
-    // can't expose a restricted handler.
-    if (!restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_PUBLIC_KEY, targets)) {
+    // can't expose a restricted handler. @AllowPendingMfa() outranks them too:
+    // its routes act on a session, so they always need one.
+    const pendingMfa =
+      !restricted && !!this.reflector.getAllAndOverride<boolean>(APPWRITE_PENDING_MFA_KEY, targets);
+    if (
+      !restricted &&
+      !pendingMfa &&
+      this.reflector.getAllAndOverride<boolean>(APPWRITE_PUBLIC_KEY, targets)
+    ) {
       return true;
     }
     const target = requestFromContext(context);
@@ -58,14 +71,15 @@ export class AppwriteAuthGuard implements CanActivate {
         'AppwriteAuthGuard handles HTTP, GraphQL and WebSocket requests only',
       );
     }
-    if (target.transport !== 'ws')
-      return this.check(target.request, target.holder, context, requirements, restricted);
+    const check = () =>
+      this.check(target.request, target.holder, context, requirements, restricted, pendingMfa);
+    if (target.transport !== 'ws') return check();
 
     // Nest reports non-WsException errors on sockets as "Internal server error".
     // Returning false yields its "Forbidden resource" without depending on
     // @nestjs/websockets.
     try {
-      return await this.check(target.request, target.holder, context, requirements, restricted);
+      return await check();
     } catch (error) {
       if (error instanceof UnauthorizedException || error instanceof ForbiddenException)
         return false;
@@ -79,15 +93,23 @@ export class AppwriteAuthGuard implements CanActivate {
     context: ExecutionContext,
     requirements: Requirements,
     restricted: boolean,
+    pendingMfa: boolean,
   ): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
     const optional =
-      !restricted && this.reflector.getAllAndOverride<boolean>(APPWRITE_OPTIONAL_AUTH_KEY, targets);
+      !restricted &&
+      !pendingMfa &&
+      this.reflector.getAllAndOverride<boolean>(APPWRITE_OPTIONAL_AUTH_KEY, targets);
 
     let auth: AppwriteAuthContext | null;
     try {
       auth = await this.auth.authenticate(request);
     } catch (error) {
+      if (pendingMfa && isMfaPending(error)) {
+        const client = this.auth.clients.createClientFromRequest(request);
+        setAppwriteAuthContext(holder, null, client ?? undefined);
+        return true;
+      }
       if (optional && error instanceof UnauthorizedException) auth = null;
       else throw error;
     }

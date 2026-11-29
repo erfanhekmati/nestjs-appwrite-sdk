@@ -3,7 +3,7 @@ export {
   type AppwriteTestingModuleOptions,
   OfflineClient,
 } from './appwrite-testing.module.js';
-export { createMockMembership, createMockUser } from './mocks.js';
+export { createMockMembership, createMockSession, createMockUser } from './mocks.js';
 export {
   FakeAppwrite,
   type FakeAppwriteOptions,

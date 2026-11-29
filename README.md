@@ -214,7 +214,9 @@ order, and asks Appwrite for the account:
 3. `Authorization: Bearer <JWT>` (only a JWT; other bearer tokens are ignored);
 4. the session cookie.
 
-Missing or invalid credentials get `401`. An unmet requirement gets `403`.
+Missing or invalid credentials get `401`. An unmet requirement gets `403`. When Appwrite rejects
+credentials, the body names its error type in `appwriteType`, such as `user_more_factors_required`
+for a [second factor still pending](#multi-factor-sign-in).
 
 ### Route decorators
 
@@ -225,6 +227,7 @@ Missing or invalid credentials get `401`. An unmet requirement gets `403`.
 | `@RequireLabels('admin', 'staff')` | The user needs at least one of these labels.                                                |
 | `@RequireTeam('editors', 'owner')` | The user needs a confirmed membership of the team, with one of the roles if you list any.   |
 | `@RequireVerifiedEmail()`          | The user's email must be verified.                                                          |
+| `@AllowPendingMfa()`               | Also lets in a session whose second factor is pending ([details](#multi-factor-sign-in)).   |
 
 Each decorator works on a handler or on a controller. Every requirement that applies must be met:
 those stacked on the same handler or controller, those on both the class and the handler, and
@@ -233,9 +236,9 @@ both teams. To accept any one of several labels or roles, list them in one decor
 
 **Requirements always apply.** A route with `@RequireLabels()`, `@RequireTeam()` or
 `@RequireVerifiedEmail()` on its handler or its class needs a signed-in user who meets them. That
-holds even when the route is also marked `@Public()` or `@OptionalAuth()`. So a public controller
-can't accidentally open an admin route inside it. Put routes that must stay open in a controller
-without requirements.
+holds even when the route is also marked `@Public()`, `@OptionalAuth()` or `@AllowPendingMfa()`.
+So a public controller can't accidentally open an admin route inside it. Put routes that must stay
+open in a controller without requirements.
 
 ### Reading the user in a route
 
@@ -265,7 +268,8 @@ export class NotesController {
 
   @Get('raw')
   raw(@AppwriteSession() client: Client, @AppwriteAuth() auth: AppwriteAuthContext) {
-    return auth.memberships(); // loaded once per request
+    // Also auth.session(). Both are loaded on first use, once per request.
+    return auth.memberships();
   }
 
   @OptionalAuth()
@@ -278,6 +282,58 @@ export class NotesController {
 
 `@UserTable('main', 'notes')` gives you a [`TableRepository`](#tables) that acts as the user. All of
 these throw a clear error if the guard didn't run on the route.
+
+### Multi-factor sign-in
+
+For a user with MFA on, signing in with a password creates a session that still owes a second
+factor. Appwrite refuses almost everything to it, so the guard answers `401` with
+`"appwriteType": "user_more_factors_required"`. Your frontend then asks for the code.
+
+Mark the routes that finish the sign-in with `@AllowPendingMfa()`:
+
+```ts
+import { Body, Controller, Delete, HttpCode, Post, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
+import { Account, AuthenticationFactor } from 'node-appwrite';
+import { AllowPendingMfa, AppwriteSession, AppwriteSessionService } from 'nestjs-appwrite-sdk';
+
+@AllowPendingMfa()
+@Controller('auth/mfa')
+export class MfaController {
+  constructor(private readonly sessions: AppwriteSessionService) {}
+
+  @Post('challenge')
+  async challenge(@AppwriteSession(Account) account: Account) {
+    const challenge = await account.createMFAChallenge({ factor: AuthenticationFactor.Totp });
+    return { challengeId: challenge.$id };
+  }
+
+  @Post('verify')
+  @HttpCode(204)
+  async verify(
+    @AppwriteSession(Account) account: Account,
+    @Body() body: { challengeId: string; otp: string },
+  ) {
+    await account.updateMFAChallenge(body); // the same session is now complete
+  }
+
+  @Delete('session')
+  @HttpCode(204)
+  cancel(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return this.sessions.signOut(req, res);
+  }
+}
+```
+
+- While the factor is pending there is no user: `@CurrentUser()` and `@UserTable()` are
+  `undefined`, `@AppwriteAuth()` is `null`, and only `@AppwriteSession()` has a value. Appwrite lets
+  such a session list its factors, create and answer challenges, and sign out.
+- A fully signed-in user gets the usual values on these routes.
+- Credentials are always required and the [cross-origin check](#cross-origin-protection) applies,
+  even if the route or controller is also `@Public()` or `@OptionalAuth()`.
+- On `@OptionalAuth()` routes, a pending session counts as a guest.
+- Rate-limit the challenge routes with `@nestjs/throttler`, so codes can't be guessed or sent in
+  bulk.
 
 ### GraphQL and WebSockets
 
@@ -736,6 +792,7 @@ const moduleRef = await Test.createTestingModule({
     AppwriteTestingModule.forRoot({
       user: { $id: 'u1', labels: ['admin'] }, // every request is signed in as this user
       memberships: [{ teamId: 'editors', roles: ['owner'] }],
+      session: { provider: 'google' }, // optional; by default signed in just now
     }),
     MembersModule,
   ],
@@ -746,7 +803,7 @@ const moduleRef = await Test.createTestingModule({
 ```
 
 Pass `user: null` to make every request a guest. Leave `user` out to read credentials as usual.
-`createMockUser()` and `createMockMembership()` build complete model objects.
+`createMockUser()`, `createMockMembership()` and `createMockSession()` build complete model objects.
 
 **`FakeAppwrite`** is an in-memory Appwrite server for integration tests. It runs the real SDK
 calls end to end:
@@ -758,6 +815,8 @@ const fake = await FakeAppwrite.start(); // listens on 127.0.0.1, on a free port
 fake.addUser({ $id: 'ana', email: 'ana@example.com' }, { password: 'secret' });
 const session = fake.createSession('ana');
 fake.addMembership('ana', 'editors', ['owner']);
+// For a user with `mfa: true`, a session that has both factors:
+fake.createSession('ana', undefined, { factors: ['password', 'totp'] });
 fake.addRow('main', 'notes', { $id: 'n1', title: 'Hello' });
 
 AppwriteModule.forRoot(fake.moduleOptions()); // in your test module
@@ -770,9 +829,12 @@ await fake.close();
 
 What the fake supports:
 
-- **Endpoints:** `/ping`; the account (get, memberships, email and password sign-in, token
-  sign-in, OAuth2 tokens, deleting a session); users (get, create a JWT); deleting all project
-  sessions; TablesDB rows (create, get, list, update, upsert, delete) with transactions.
+- **Endpoints:** `/ping`; the account (get, memberships, email and password, token and anonymous
+  sign-in, OAuth2 tokens, getting and deleting a session, MFA factors and challenges); users (get,
+  create a JWT); deleting all project sessions; TablesDB rows (create, get, list, update, upsert,
+  delete) with transactions.
+- **MFA:** a session of a user with `mfa: true` is pending until it has two factors.
+  `fake.mfaCode` answers any challenge.
 - **Queries:** `equal`, `notEqual`, `lessThan`, `lessThanEqual`, `greaterThan`,
   `greaterThanEqual`, `between`, `isNull`, `isNotNull`, `startsWith`, `endsWith`, `contains`,
   `limit`, `offset`, `cursorAfter`, `cursorBefore`, `orderAsc`, `orderDesc` and `select`.

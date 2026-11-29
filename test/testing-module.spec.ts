@@ -4,7 +4,14 @@ import { Test } from '@nestjs/testing';
 import { type Models, Users } from 'node-appwrite';
 import request from 'supertest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppwriteAuthGuard, AppwriteModule, CurrentUser, RequireTeam } from '../src/index.js';
+import {
+  AppwriteAuth,
+  type AppwriteAuthContext,
+  AppwriteAuthGuard,
+  AppwriteModule,
+  CurrentUser,
+  RequireTeam,
+} from '../src/index.js';
 import { AppwriteTestingModule } from '../src/testing/index.js';
 
 @Injectable()
@@ -21,6 +28,12 @@ class MeController {
   @Get('me')
   me(@CurrentUser() user: Models.User) {
     return { id: user.$id, labels: user.labels };
+  }
+
+  @Get('session')
+  async session(@AppwriteAuth() auth: AppwriteAuthContext) {
+    const { userId, provider } = await auth.session();
+    return { userId, provider };
   }
 
   @RequireTeam('admins')
@@ -89,6 +102,14 @@ describe('AppwriteTestingModule', () => {
     await app?.close();
     server = await start({ user: {}, memberships: [{ teamId: 'others' }] });
     await request(server).get('/admin').expect(403);
+  });
+
+  it('gives the user a session, which can be overridden', async () => {
+    let server = await start({ user: { $id: 'tester' } });
+    await request(server).get('/session').expect(200, { userId: 'tester', provider: 'email' });
+    await app?.close();
+    server = await start({ user: { $id: 'tester' }, session: { provider: 'google' } });
+    await request(server).get('/session').expect(200, { userId: 'tester', provider: 'google' });
   });
 
   it('treats every request as a guest with user: null', async () => {

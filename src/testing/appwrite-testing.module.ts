@@ -10,7 +10,7 @@ import {
 } from '../auth/appwrite-auth.service.js';
 import { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 import type { AppwriteCredentials } from '../client/request-credentials.js';
-import { createMockMembership, createMockUser } from './mocks.js';
+import { createMockMembership, createMockSession, createMockUser } from './mocks.js';
 
 const OFFLINE_MESSAGE =
   'nestjs-appwrite-sdk/testing: network calls are disabled. Replace the service with ' +
@@ -43,6 +43,8 @@ export interface AppwriteTestingModuleOptions {
    */
   user?: Partial<Models.User> | null;
   memberships?: Partial<Models.Membership>[];
+  /** The user's current session, signed in just now unless overridden. Needs `user`. */
+  session?: Partial<Models.Session>;
 }
 
 class StaticAuthService extends AppwriteAuthService {
@@ -50,6 +52,7 @@ class StaticAuthService extends AppwriteAuthService {
     clients: AppwriteClientFactory,
     private readonly user: Models.User | null,
     private readonly memberships: Models.Membership[],
+    private readonly session: Models.Session,
   ) {
     super(clients);
   }
@@ -70,6 +73,7 @@ class StaticAuthService extends AppwriteAuthService {
       this.clients.createClientForCredentials(credentials),
       credentials,
       async () => this.memberships,
+      async () => this.session,
     );
   }
 }
@@ -94,11 +98,16 @@ export class AppwriteTestingModule {
     const memberships = (testing.memberships ?? []).map((m) =>
       createMockMembership({ userId: user?.$id, ...m }),
     );
+    const session = createMockSession({
+      $createdAt: new Date().toISOString(),
+      userId: user?.$id,
+      ...testing.session,
+    });
 
     const { providers, exports } = createConnectionProviders(connection, {
       factoryClass: OfflineClientFactory,
       createAuthService: hasStaticUser
-        ? (clients) => new StaticAuthService(clients, user, memberships)
+        ? (clients) => new StaticAuthService(clients, user, memberships, session)
         : undefined,
     });
 

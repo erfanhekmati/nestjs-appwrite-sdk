@@ -3,7 +3,7 @@ import { type IncomingMessage, type Server, type ServerResponse, createServer } 
 import type { AddressInfo } from 'node:net';
 import type { Models } from 'node-appwrite';
 import type { AppwriteModuleOptions } from '../appwrite.options.js';
-import { createMockMembership, createMockUser } from './mocks.js';
+import { createMockMembership, createMockSession, createMockUser } from './mocks.js';
 
 /** Header names are lower-cased, as Node.js delivers them. */
 export interface RecordedRequest {
@@ -36,6 +36,11 @@ interface StoredUser {
   password?: string;
 }
 
+interface StoredSession {
+  /** The session as Appwrite returns it, without its secret. */
+  session: Models.Session;
+}
+
 interface Operation {
   action: 'create' | 'update' | 'upsert' | 'delete';
   databaseId: string;
@@ -66,22 +71,37 @@ class FakeError extends Error {
   }
 }
 
+/** The routes Appwrite opens to a session whose second factor is pending. */
+const OPEN_TO_PENDING_MFA = [
+  /^DELETE \/account\/sessions\/[^/]+$/,
+  /^GET \/account\/mfa\/factors$/,
+  /^(POST|PUT) \/account\/mfa\/challenges?$/,
+];
+
 const now = () => new Date().toISOString().replace('Z', '+00:00');
 const id = () => randomBytes(10).toString('hex');
 
 /**
- * In-memory Appwrite server for integration tests, covering the account,
- * users, project sessions and TablesDB rows (with transactions and common
- * queries). Unsupported queries fail with 400 and unknown routes with 404.
+ * In-memory Appwrite server for integration tests, covering the account
+ * (including MFA challenges and anonymous sessions), users, project sessions
+ * and TablesDB rows (with transactions and common queries). Unsupported queries
+ * fail with 400 and unknown routes with 404.
+ *
+ * A user with `mfa: true` needs two factors: until a session has them, it can
+ * only answer a challenge, list factors or be deleted.
  *
  * Row permissions are stored but not enforced.
  */
 export class FakeAppwrite {
   readonly requests: RecordedRequest[] = [];
+  /** The one-time password that completes any MFA challenge. */
+  readonly mfaCode = '123456';
 
   private readonly users = new Map<string, StoredUser>();
   /** Keyed by session secret or JWT. */
-  private readonly credentials = new Map<string, { userId: string; sessionId: string }>();
+  private readonly credentials = new Map<string, StoredSession>();
+  /** Challenge ID to the session that asked for it. */
+  private readonly challenges = new Map<string, string>();
   /** One-time token secret to user ID. */
   private readonly tokens = new Map<string, string>();
   private readonly memberships = new Map<string, Models.Membership[]>();
@@ -126,16 +146,23 @@ export class FakeAppwrite {
     return created;
   }
 
-  /** Returns the session secret. */
-  createSession(userId: string, secret = `session-${id()}`): string {
+  /**
+   * Returns the session secret. `overrides` sets fields such as `$createdAt`, or
+   * `factors: ['password', 'totp']` for a completed MFA sign-in.
+   */
+  createSession(
+    userId: string,
+    secret = `session-${id()}`,
+    overrides: Partial<Models.Session> = {},
+  ): string {
     this.requireUser(userId);
-    this.credentials.set(secret, { userId, sessionId: id() });
+    this.storeSession(secret, userId, overrides);
     return secret;
   }
 
   createJwt(userId: string, jwt = `${id()}.${id()}.${id()}`): string {
     this.requireUser(userId);
-    this.credentials.set(jwt, { userId, sessionId: id() });
+    this.storeSession(jwt, userId);
     return jwt;
   }
 
@@ -193,6 +220,7 @@ export class FakeAppwrite {
     this.requests.length = 0;
     this.users.clear();
     this.credentials.clear();
+    this.challenges.clear();
     this.tokens.clear();
     this.memberships.clear();
     this.tables.clear();
@@ -277,7 +305,8 @@ export class FakeAppwrite {
     const credential =
       header(req, 'x-appwrite-session') ?? header(req, 'x-appwrite-jwt') ?? undefined;
     const signedIn = credential ? this.credentials.get(credential) : undefined;
-    const user = signedIn ? this.users.get(signedIn.userId)?.user : undefined;
+    const session = signedIn?.session;
+    const user = session ? this.users.get(session.userId)?.user : undefined;
     const ok = (data: unknown, status = 200) => ({ status, body: data });
     const guest = () =>
       new FakeError(
@@ -300,6 +329,20 @@ export class FakeAppwrite {
         throw new FakeError(404, 'project_not_found', 'Project not found');
       }
       return ok('Pong!');
+    }
+
+    const route = `${method} ${path}`;
+    if (
+      !isAdmin &&
+      user?.mfa &&
+      session!.factors.length < 2 &&
+      !OPEN_TO_PENDING_MFA.some((open) => open.test(route))
+    ) {
+      throw new FakeError(
+        401,
+        'user_more_factors_required',
+        'More factors are required to complete the sign in process.',
+      );
     }
 
     // Account
@@ -327,13 +370,53 @@ export class FakeAppwrite {
       this.tokens.delete(String(body.secret));
       return ok(this.newSession(userId, 'token', isAdmin), 201);
     }
+    if (path === '/account/sessions/anonymous' && method === 'POST') {
+      const anonymous = this.addUser({ name: '', email: '', emailVerification: false });
+      return ok(this.newSession(anonymous.$id, 'anonymous', isAdmin), 201);
+    }
     const sessionPath = /^\/account\/sessions\/([^/]+)$/.exec(path);
+    if (sessionPath && method === 'GET') {
+      if (!session || !user) throw guest();
+      if (sessionPath[1] !== 'current' && sessionPath[1] !== session.$id) {
+        throw new FakeError(404, 'user_session_not_found', 'Session not found.');
+      }
+      return ok(session);
+    }
     if (sessionPath && method === 'DELETE') {
-      if (!signedIn || !credential) throw guest();
-      if (sessionPath[1] === 'current' || sessionPath[1] === signedIn.sessionId) {
+      if (!session || !credential) throw guest();
+      if (sessionPath[1] === 'current' || sessionPath[1] === session.$id) {
         this.credentials.delete(credential);
       }
       return undefined;
+    }
+    if (path === '/account/mfa/factors' && method === 'GET') {
+      if (!user) throw guest();
+      return ok({
+        totp: user.mfa,
+        email: user.emailVerification,
+        phone: user.phoneVerification,
+        recoveryCode: user.mfa,
+      });
+    }
+    if (/^\/account\/mfa\/challenges?$/.test(path) && method === 'POST') {
+      if (!session || !user) throw guest();
+      const challengeId = id();
+      this.challenges.set(challengeId, session.$id);
+      return ok(
+        { $id: challengeId, $createdAt: now(), userId: user.$id, expire: session.expire },
+        201,
+      );
+    }
+    if (/^\/account\/mfa\/challenges?$/.test(path) && method === 'PUT') {
+      if (!session) throw guest();
+      const challengeId = String(body.challengeId);
+      if (this.challenges.get(challengeId) !== session.$id || body.otp !== this.mfaCode) {
+        throw new FakeError(401, 'user_invalid_token', 'Invalid token passed in the request.');
+      }
+      this.challenges.delete(challengeId);
+      session.factors = [...session.factors, 'totp'];
+      session.mfaUpdatedAt = now();
+      return ok(session);
     }
     const oauth = /^\/account\/tokens\/oauth2\/([^/]+)$/.exec(path);
     if (oauth && method === 'GET') {
@@ -543,43 +626,28 @@ export class FakeAppwrite {
     return stored.user;
   }
 
-  private newSession(userId: string, provider: string, withSecret: boolean): Models.Session {
-    const secret = `session-${id()}`;
-    const sessionId = id();
-    this.credentials.set(secret, { userId, sessionId });
-    const expire = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString();
-    return {
-      $id: sessionId,
+  private storeSession(
+    secret: string,
+    userId: string,
+    overrides: Partial<Models.Session> = {},
+  ): Models.Session {
+    const session = createMockSession({
+      $id: id(),
       $createdAt: now(),
       $updatedAt: now(),
       userId,
-      expire,
-      provider,
-      providerUid: '',
-      providerAccessToken: '',
-      providerAccessTokenExpiry: '',
-      providerRefreshToken: '',
-      ip: '127.0.0.1',
-      osCode: '',
-      osName: '',
-      osVersion: '',
-      clientType: '',
-      clientCode: '',
-      clientName: '',
-      clientVersion: '',
-      clientEngine: '',
-      clientEngineVersion: '',
-      deviceName: '',
-      deviceBrand: '',
-      deviceModel: '',
-      countryCode: '',
-      countryName: '',
-      current: true,
-      factors: [provider],
-      // Appwrite only returns the secret to a server that sent its API key.
-      secret: withSecret ? secret : '',
-      mfaUpdatedAt: '',
-    } as Models.Session;
+      expire: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
+      ...overrides,
+    });
+    this.credentials.set(secret, { session });
+    return session;
+  }
+
+  private newSession(userId: string, provider: string, withSecret: boolean): Models.Session {
+    const secret = `session-${id()}`;
+    const session = this.storeSession(secret, userId, { provider, factors: [provider] });
+    // Appwrite only returns the secret to a server that sent its API key.
+    return { ...session, secret: withSecret ? secret : '' };
   }
 }
 

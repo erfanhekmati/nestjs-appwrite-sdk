@@ -2,7 +2,11 @@ import { UnauthorizedException } from '@nestjs/common';
 import { Account, type Client, type Models, Project, Users } from 'node-appwrite';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 import type { AppwriteCredentials, RequestLike } from '../client/request-credentials.js';
-import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
+import {
+  APPWRITE_SERVER_SETUP_ERROR_TYPES,
+  type AppwriteExceptionLike,
+  isAppwriteException,
+} from '../errors/appwrite-exception.utils.js';
 import { listAll } from '../pagination.js';
 import { UserCache } from './user-cache.js';
 
@@ -16,6 +20,20 @@ export interface AppwriteAuthContext<
   credentials: AppwriteCredentials;
   /** All pages of the user's memberships, fetched lazily and memoised per request. */
   memberships(): Promise<Models.Membership[]>;
+  /** The session behind the credentials, fetched lazily and memoised per request. */
+  session(): Promise<Models.Session>;
+}
+
+/** Appwrite's error type for a session that still owes its second factor. */
+const MFA_PENDING_TYPE = 'user_more_factors_required';
+
+/** True for the guard's rejection of a session whose second factor is pending. */
+export function isMfaPending(error: unknown): boolean {
+  return (
+    error instanceof UnauthorizedException &&
+    isAppwriteException(error.cause) &&
+    error.cause.type === MFA_PENDING_TYPE
+  );
 }
 
 /** Verifies end-user credentials against Appwrite. Backs `AppwriteAuthGuard`. */
@@ -46,7 +64,7 @@ export class AppwriteAuthService {
       } catch (error) {
         if (isAppwriteException(error) && error.code === 401) {
           this.cache.delete(credentials);
-          throw new UnauthorizedException('Invalid or expired Appwrite credentials');
+          throw rejection(error);
         }
         throw error;
       }
@@ -85,20 +103,48 @@ export function createAuthContext<
   client: Client,
   credentials: AppwriteCredentials,
   loadMemberships: () => Promise<Models.Membership[]> = () => listAllMemberships(client),
+  loadSession: () => Promise<Models.Session> = () =>
+    new Account(client).getSession({ sessionId: 'current' }),
 ): AppwriteAuthContext<Preferences> {
-  let memberships: Promise<Models.Membership[]> | undefined;
   return {
     user,
     client,
     credentials,
-    memberships() {
-      memberships ??= loadMemberships().catch((error: unknown) => {
-        memberships = undefined;
-        throw error;
-      });
-      return memberships;
-    },
+    memberships: memoised(loadMemberships),
+    session: memoised(loadSession),
   };
+}
+
+/** Loads once; a failure is not remembered. */
+function memoised<T>(load: () => Promise<T>): () => Promise<T> {
+  let result: Promise<T> | undefined;
+  return () => {
+    result ??= load().catch((error: unknown) => {
+      result = undefined;
+      throw error;
+    });
+    return result;
+  };
+}
+
+/**
+ * The 401 for credentials Appwrite refused. It names Appwrite's error type, so a
+ * frontend can tell a pending second factor from a dead session.
+ */
+function rejection(error: AppwriteExceptionLike): UnauthorizedException {
+  const exposeType = error.type && !APPWRITE_SERVER_SETUP_ERROR_TYPES.has(error.type);
+  return new UnauthorizedException(
+    {
+      statusCode: 401,
+      error: 'Unauthorized',
+      message:
+        error.type === MFA_PENDING_TYPE
+          ? 'Complete multi-factor authentication to continue'
+          : 'Invalid or expired Appwrite credentials',
+      ...(exposeType ? { appwriteType: error.type } : {}),
+    },
+    { cause: error },
+  );
 }
 
 /** Appwrite pages memberships 25 at a time by default, so a single call can miss teams. */

@@ -26,6 +26,11 @@ All notable changes to this package. The format follows
 - `FakeAppwrite` in `nestjs-appwrite-sdk/testing`: an in-memory Appwrite server for integration
   tests.
 - NestJS 11 support.
+- `@AllowPendingMfa()` for the routes that finish multi-factor sign-in.
+- `auth.session()` on the auth context loads the current session.
+- `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
+- `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the
+  current session.
 - Cross-origin protection for cookie sessions (`csrf` option), and `sessionCookieName: false`.
 - Startup warnings for plain `http` endpoints on public hosts, and for `selfSigned` in production.
 - `exposeError` option for the health check.
@@ -41,6 +46,8 @@ All notable changes to this package. The format follows
   `project_key_expired` and others) now become `502` instead of reaching the client.
 - Team checks read every page of memberships, not only the first 25.
 - A failed health check reports a generic message; the real error is logged.
+- The guard's `401` names Appwrite's error type in `appwriteType`, and says when more factors are
+  required.
 - A controller that extends another now adds its `@RequireLabels()` and `@RequireTeam()` to the
   parent's, instead of replacing them.
 

@@ -27,6 +27,42 @@ export function createMockUser<Preferences extends Models.Preferences = Models.D
   };
 }
 
+/** A fully populated email and password `Models.Session`, without a secret. */
+export function createMockSession(overrides: Partial<Models.Session> = {}): Models.Session {
+  return {
+    $id: 'test-session',
+    $createdAt: EPOCH,
+    $updatedAt: EPOCH,
+    userId: 'test-user',
+    expire: '2099-01-01T00:00:00.000+00:00',
+    provider: 'email',
+    providerUid: '',
+    providerAccessToken: '',
+    providerAccessTokenExpiry: '',
+    providerRefreshToken: '',
+    ip: '127.0.0.1',
+    osCode: '',
+    osName: '',
+    osVersion: '',
+    clientType: '',
+    clientCode: '',
+    clientName: '',
+    clientVersion: '',
+    clientEngine: '',
+    clientEngineVersion: '',
+    deviceName: '',
+    deviceBrand: '',
+    deviceModel: '',
+    countryCode: '',
+    countryName: '',
+    current: true,
+    factors: ['password'],
+    secret: '',
+    mfaUpdatedAt: '',
+    ...overrides,
+  } as Models.Session;
+}
+
 /** A fully populated, confirmed `Models.Membership`. */
 export function createMockMembership(
   overrides: Partial<Models.Membership> = {},

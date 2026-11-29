@@ -4,8 +4,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { resolveAppwriteOptions } from '../src/appwrite.options.js';
 import {
   AppwriteAuthGuard,
+  AllowPendingMfa,
   AppwriteAuthService,
   AppwriteClientFactory,
+  OptionalAuth,
   RequireLabels,
   getAppwriteAuthContext,
 } from '../src/index.js';
@@ -14,6 +16,14 @@ import { FakeAppwrite } from '../src/testing/index.js';
 class Handlers {
   open() {}
   admin() {}
+  mfa() {}
+  feed() {}
+}
+for (const [name, decorator] of [
+  ['mfa', AllowPendingMfa()],
+  ['feed', OptionalAuth()],
+] as const) {
+  decorator(Handlers.prototype, name, Object.getOwnPropertyDescriptor(Handlers.prototype, name)!);
 }
 RequireLabels('admin')(
   Handlers.prototype,
@@ -107,6 +117,20 @@ describe('AppwriteAuthGuard on other transports', () => {
   describe('WebSocket', () => {
     const socketIo = (headers: Record<string, string>) => ({
       handshake: { headers, address: '10.0.0.1' },
+    });
+
+    it('drops a pending MFA client when the socket’s next message is checked', async () => {
+      fake.addUser({ $id: 'mia', mfa: true });
+      const socket: object = {
+        handshake: { headers: { 'x-appwrite-session': fake.createSession('mia') } },
+      };
+      const pendingClient = () =>
+        (socket as Record<symbol, unknown>)[Symbol.for('nestjs-appwrite-sdk:pending-mfa-client')];
+
+      await guard.canActivate(contextOf('ws', [socket], Handlers.prototype.mfa));
+      expect(pendingClient()).toBeDefined();
+      await guard.canActivate(contextOf('ws', [socket], Handlers.prototype.feed));
+      expect(pendingClient()).toBeUndefined();
     });
 
     it('reads the Socket.IO handshake and stores the user on the socket', async () => {
