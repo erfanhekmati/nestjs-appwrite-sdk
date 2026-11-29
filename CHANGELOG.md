@@ -18,6 +18,8 @@ All notable changes to this package. The format follows
 - Email verification and password recovery, by link or by code, on `AppwriteSessionService` and
   `@AuthFlow()`. Recovery doesn't reveal which addresses have accounts, sent messages are limited
   (`accountLimit` option), and wrong codes are limited by `signInLimit`.
+- `signUp()` and `signInAsGuest()`, on the same two. New accounts are limited per IP address
+  (`accountLimit.maxSignUps`).
 - `@AppwriteSession(Service)` builds an SDK service that acts as the signed-in user.
 - `paginate()` and `listAll()` for cursor pagination of any list method.
 - The auth guard and its decorators work in GraphQL resolvers and WebSocket gateways.

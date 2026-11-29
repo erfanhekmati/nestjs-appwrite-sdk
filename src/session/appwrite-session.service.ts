@@ -3,6 +3,7 @@ import { BadRequestException, ForbiddenException, UnauthorizedException } from '
 import {
   Account,
   AppwriteException,
+  ID,
   type Models,
   type OAuthProvider,
   Query,
@@ -51,6 +52,12 @@ export interface TokenSignIn {
   secret: string;
 }
 
+export interface SignUp {
+  email: string;
+  password: string;
+  name?: string;
+}
+
 export interface VerificationLink {
   /**
    * Absolute URL of your page that completes the request. Its host must be a
@@ -97,8 +104,8 @@ export interface OAuthStart {
 /**
  * Server-side sign-in following Appwrite's SSR model: sessions are created with
  * the API key (`sessions.write` scope) and the secret lives in an `HttpOnly`
- * cookie. Also email verification and password recovery, within `accountLimit`
- * and `signInLimit`.
+ * cookie. Also sign-up, guests, email verification and password recovery, within
+ * `accountLimit` and `signInLimit`.
  *
  * When a response is passed, the cookie is set and the returned session has its
  * secret and provider tokens blanked, so it is safe to return from a route.
@@ -159,6 +166,52 @@ export class AppwriteSessionService {
   ): Promise<Models.Session> {
     this.assertSameOrigin(request);
     return this.createSessionFromToken(request, token, response);
+  }
+
+  /**
+   * Creates an account and signs it in. Every attempt counts toward
+   * `accountLimit`. If only the sign-in fails, the account exists all the same.
+   *
+   * @throws ForbiddenException on a cross-origin request (login CSRF)
+   * @throws HttpException 429 once `accountLimit` is reached
+   * @throws AppwriteException 409 `user_already_exists`
+   */
+  async signUp(
+    request: RequestLike,
+    account: SignUp,
+    response?: ResponseLike,
+  ): Promise<Models.Session> {
+    this.assertSameOrigin(request);
+    const { email, password } = requireText(account, ['email', 'password'], 'A sign-up');
+    const name: unknown = account.name ?? '';
+    if (typeof name !== 'string') throw new BadRequestException('A sign-up name must be text.');
+    this.accountLimiter.countSignUp(ipOf(request));
+
+    const appwrite = new Account(this.clients.createAdminClient(request));
+    // The ID is always made here, so nobody can pick their own.
+    await appwrite.create({
+      userId: ID.unique(),
+      email,
+      password,
+      name: name.trim() || undefined,
+    });
+    // `signInLimit` doesn't apply: the password was set a moment ago, so nothing is guessed.
+    const session = await appwrite.createEmailPasswordSession({ email, password });
+    return this.finishSignIn(request, session, response);
+  }
+
+  /**
+   * Signs in as a new anonymous user, replacing the browser's session. A guest who
+   * calls it again gets another account.
+   *
+   * @throws ForbiddenException on a cross-origin request (login CSRF)
+   * @throws HttpException 429 once `accountLimit` is reached
+   */
+  async signInAsGuest(request: RequestLike, response?: ResponseLike): Promise<Models.Session> {
+    this.assertSameOrigin(request);
+    this.accountLimiter.countSignUp(ipOf(request));
+    const appwrite = new Account(this.clients.createAdminClient(request));
+    return this.finishSignIn(request, await appwrite.createAnonymousSession(), response);
   }
 
   /**

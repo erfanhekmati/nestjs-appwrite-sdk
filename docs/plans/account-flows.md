@@ -1,6 +1,6 @@
 # Plan: `@AuthFlow()` and account flows
 
-Status: phases 0 to 3 implemented; phases 4 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Status: phases 0 to 4 implemented; phases 5 and 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
 Appwrite server source for 2.7.0 to 2.7.4.
 
 ## Goal
@@ -188,13 +188,21 @@ Changed while building:
 
 ### Phase 4: sign-up and guests
 
-- [ ] `signUp`: origin check, limit, `account.create`, then password sign-in. A taken email stays
+- [x] `signUp`: origin check, limit, `account.create`, then password sign-in. A taken email stays
       `409`. If the second call fails, the account exists and the user can sign in normally.
-- [ ] `signInAsGuest`: origin check, sign-up limit, anonymous session. Replaces the README recipe at
+- [x] `signInAsGuest`: origin check, sign-up limit, anonymous session. Replaces the README recipe at
       line 979, which skips the origin check.
 
 Tests: a `userId` or `labels` field in the body never reaches Appwrite; cross-origin requests create no
 account; the previous cookie session is ended.
+
+Changed while building:
+
+- The sign-in after `account.create` doesn't count against `signInLimit`, so earlier failed attempts
+  for the address can't block the new account. The password was just set, so nothing is guessed.
+- Missing or non-text fields get `400` without using up the sign-up limit.
+- `FakeAppwrite` creates accounts.
+- The README guest recipe uses `@AuthFlow()` now. The sign-up recipe waits for phase 6.
 
 ### Phase 5: passkey sign-in
 

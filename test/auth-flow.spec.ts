@@ -55,6 +55,8 @@ const cookieCalls: [string, (flow: AppwriteAuthFlow) => Promise<unknown>][] = [
   ['createOAuthUrl()', (flow) => flow.createOAuthUrl({ provider: 'github', callbackUrl })],
   ['completeOAuth()', (flow) => flow.completeOAuth()],
   ['signOut()', (flow) => flow.signOut()],
+  ['signUp()', (flow) => flow.signUp({ email: 'bo@example.com', password: 'a long password' })],
+  ['signInAsGuest()', (flow) => flow.signInAsGuest()],
 ];
 
 describe('bindAuthFlow()', () => {

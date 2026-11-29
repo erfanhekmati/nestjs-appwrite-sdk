@@ -75,6 +75,7 @@ export {
   type PasswordResetByCode,
   type PasswordSignIn,
   type RecoveryLink,
+  type SignUp,
   type TokenSignIn,
   type VerificationLink,
 } from './session/appwrite-session.service.js';

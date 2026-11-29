@@ -94,8 +94,8 @@ const id = () => randomBytes(10).toString('hex');
 
 /**
  * In-memory Appwrite server for integration tests, covering the account
- * (including MFA challenges, anonymous sessions, email verification and password
- * recovery), users, project sessions and TablesDB rows (with transactions and
+ * (including sign-up, MFA challenges, anonymous sessions, email verification and
+ * password recovery), users, project sessions and TablesDB rows (with transactions and
  * common queries). Unsupported queries fail with 400 and unknown routes with 404.
  *
  * A user with `mfa: true` needs two factors: until a session has them, it can
@@ -364,6 +364,24 @@ export class FakeAppwrite {
     }
 
     // Account
+    if (path === '/account' && method === 'POST') {
+      const userId = String(body.userId);
+      const email = String(body.email).toLowerCase();
+      checkPassword(body.password);
+      if (this.users.has(userId) || this.findByEmail(email)) {
+        throw new FakeError(
+          409,
+          'user_already_exists',
+          'A user with the same id, email, or phone already exists in this project.',
+        );
+      }
+      const name = typeof body.name === 'string' ? body.name : '';
+      const created = this.addUser(
+        { $id: userId, email, name, emailVerification: false },
+        { password: String(body.password) },
+      );
+      return ok(created, 201);
+    }
     if (path === '/account' && method === 'GET') {
       if (!user) throw guest();
       return ok(user);
@@ -448,14 +466,7 @@ export class FakeAppwrite {
       }
       if (method === 'PUT') {
         // Appwrite checks the parameters before it looks for the user.
-        const password = String(body.password);
-        if (password.length < 8 || password.length > 256) {
-          throw new FakeError(
-            400,
-            'general_argument_invalid',
-            'Invalid `password` param: Password must be between 8 and 256 characters long.',
-          );
-        }
+        const password = checkPassword(body.password);
         const target = this.requireUserOr404(String(body.userId));
         const token = this.redeem(type, target.$id, body.secret);
         this.users.get(target.$id)!.password = password;
@@ -761,6 +772,19 @@ class Redirect {
 function emailToken(userId: string, secret: string): Models.Token {
   const expire = new Date(Date.now() + 3600 * 1000).toISOString();
   return { $id: id(), $createdAt: now(), userId, secret, expire, phrase: '' };
+}
+
+/** Appwrite's rule for a new password. */
+function checkPassword(value: unknown): string {
+  const password = String(value);
+  if (password.length < 8 || password.length > 256) {
+    throw new FakeError(
+      400,
+      'general_argument_invalid',
+      'Invalid `password` param: Password must be between 8 and 256 characters long.',
+    );
+  }
+  return password;
 }
 
 function rowNotFound(): FakeError {

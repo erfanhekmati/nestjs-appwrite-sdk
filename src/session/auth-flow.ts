@@ -8,6 +8,7 @@ import type {
   PasswordResetByCode,
   PasswordSignIn,
   RecoveryLink,
+  SignUp,
   TokenSignIn,
   VerificationLink,
 } from './appwrite-session.service.js';
@@ -34,6 +35,10 @@ export interface AppwriteAuthFlow {
   signInWithPassword(credentials: PasswordSignIn, options?: FlowOptions): Promise<Models.Session>;
   /** @see AppwriteSessionService.signInWithToken */
   signInWithToken(token: TokenSignIn, options?: FlowOptions): Promise<Models.Session>;
+  /** @see AppwriteSessionService.signUp */
+  signUp(account: SignUp, options?: FlowOptions): Promise<Models.Session>;
+  /** @see AppwriteSessionService.signInAsGuest */
+  signInAsGuest(options?: FlowOptions): Promise<Models.Session>;
   /** @see AppwriteSessionService.createOAuthUrl */
   createOAuthUrl(start: OAuthStart): Promise<string>;
   /** @see AppwriteSessionService.completeOAuth */
@@ -94,6 +99,8 @@ export function bindAuthFlow(
       sessions.signInWithPassword(request, credentials, unlessOptedOut(options)),
     signInWithToken: async (token, options) =>
       sessions.signInWithToken(request, token, unlessOptedOut(options)),
+    signUp: async (account, options) => sessions.signUp(request, account, unlessOptedOut(options)),
+    signInAsGuest: async (options) => sessions.signInAsGuest(request, unlessOptedOut(options)),
     createOAuthUrl: async (start) => sessions.createOAuthUrl(cookieResponse(), start),
     completeOAuth: async () => sessions.completeOAuth(request, sessionResponse()),
     signOut: async (options) => {

@@ -365,7 +365,7 @@ export const appwrite = AppwriteModule.forRootAsync({ useClass: AppwriteConfigSe
 | `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off. |
 | `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.         |
 | `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.      |
-| `accountLimit`        | 5 per hour              | `{ maxSends, windowMs }`: emails per recipient, 5x that per IP address. `false` turns it off.          |
+| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: emails per recipient, new accounts per IP. `false`: off.         |
 | `trustProxy`          | `false`                 | Forward `req.ip` to Appwrite. Turn it on only when your HTTP adapter trusts its proxy.                 |
 
 **Behaviour**
@@ -986,23 +986,21 @@ export class RecoveryController {
 
 ```ts
 // guest.controller.ts
-import { Controller, HttpCode, Post, Res } from '@nestjs/common';
-import type { Response } from 'express';
-import { AppwriteAdmin, AppwriteSessionService, Public } from 'nestjs-appwrite-sdk';
-import { Account } from 'node-appwrite';
+import { Controller, Post } from '@nestjs/common';
+import { type AppwriteAuthFlow, AuthFlow, Public } from 'nestjs-appwrite-sdk';
 
 @Controller('auth')
 export class GuestController {
-  constructor(private readonly sessions: AppwriteSessionService) {}
-
   @Public()
   @Post('guest')
-  @HttpCode(204)
-  async guest(@AppwriteAdmin(Account) account: Account, @Res({ passthrough: true }) res: Response) {
-    this.sessions.setSessionCookie(res, await account.createAnonymousSession());
+  signIn(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.signInAsGuest(); // sets the session cookie
   }
 }
 ```
+
+It refuses cross-origin requests and allows 20 new accounts per IP address per hour
+(`accountLimit.maxSignUps`, shared with `signUp()`). Each call creates a new guest.
 
 A guest keeps their data when they later add an email and password with `account.updateEmail()` on a
 signed-in route.
@@ -1839,8 +1837,8 @@ it('knows the caller', async () => {
 
 What the fake supports:
 
-- **Endpoints:** `/ping`; the account (get, memberships, email and password, token and anonymous
-  sign-in, OAuth2 tokens, getting and deleting a session, MFA factors and challenges, email
+- **Endpoints:** `/ping`; the account (create, get, memberships, email and password, token and
+  anonymous sign-in, OAuth2 tokens, getting and deleting a session, MFA factors and challenges, email
   verification, password recovery); users (get, list, create a JWT); deleting all project sessions;
   TablesDB rows (create, get, list, update, upsert, delete) with transactions.
 - **MFA:** a session of a user with `mfa: true` is pending until it has two factors.
