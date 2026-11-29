@@ -65,7 +65,7 @@ what a NestJS application needs around it:
 | Call Appwrite from a service   | SDK classes you [inject](#using-the-appwrite-sdk) like any provider |
 | Know who sent a request        | A [guard](#authentication) and `@CurrentUser()`                     |
 | Restrict routes                | [Decorators](#authorization) for labels, teams, verified email      |
-| Sign users in from your server | A [session service](#sessions) with secure cookies and OAuth2       |
+| Sign users in from your server | [`@AuthFlow()`](#sessions): sessions, sign-up, recovery, passkeys   |
 | Work with tables               | Typed [repositories](#database), pagination and transactions        |
 | Handle uploads and downloads   | Safe [file helpers](#file-storage)                                  |
 | React to Appwrite events       | Verified [webhooks](#webhooks) routed to your methods               |
@@ -154,33 +154,26 @@ export class AppModule {}
 
 ### Step 3: Sign users in
 
-`AppwriteSessionService` creates the session and stores it in a secure, `HttpOnly` cookie.
+`@AuthFlow()` signs users in and keeps the session in a secure, `HttpOnly` cookie.
 
 ```ts
 // auth.controller.ts
-import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AppwriteSessionService, CurrentUser, Public } from 'nestjs-appwrite-sdk';
+import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common';
+import { type AppwriteAuthFlow, AuthFlow, CurrentUser, Public } from 'nestjs-appwrite-sdk';
 import type { Models } from 'node-appwrite';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly sessions: AppwriteSessionService) {}
-
   @Public() // no sign-in needed to sign in
   @Post('sign-in')
-  signIn(
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-    @Body() body: { email: string; password: string },
-  ) {
-    return this.sessions.signInWithPassword(req, body, res);
+  signIn(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: { email: string; password: string }) {
+    return flow.signInWithPassword(body);
   }
 
   @Post('sign-out')
   @HttpCode(204)
-  signOut(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.sessions.signOut(req, res);
+  signOut(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.signOut();
   }
 
   @Get('me')
@@ -258,11 +251,11 @@ curl -b cookies.txt http://localhost:3000/notes
 
 Every call to Appwrite is made by someone, and that decides what is allowed.
 
-| Acting as                  | Rights                                | How to get it                                      | Use it for                       |
-| -------------------------- | ------------------------------------- | -------------------------------------------------- | -------------------------------- |
-| **The user**               | The user's own permissions            | `@AppwriteSession()`, `@UserTable()`, `@UserRow()` | Most routes                      |
-| **Your app**               | Everything the API key's scopes allow | Injected services, `@InjectTable()`                | Background jobs, admin features  |
-| **Your app, for a caller** | Same, and records the caller's device | `@AppwriteAdmin()`                                 | Sign-up, sending codes and links |
+| Acting as                  | Rights                                | How to get it                                      | Use it for                      |
+| -------------------------- | ------------------------------------- | -------------------------------------------------- | ------------------------------- |
+| **The user**               | The user's own permissions            | `@AppwriteSession()`, `@UserTable()`, `@UserRow()` | Most routes                     |
+| **Your app**               | Everything the API key's scopes allow | Injected services, `@InjectTable()`                | Background jobs, admin features |
+| **Your app, for a caller** | Same, and records the caller's device | `@AppwriteAdmin()`                                 | Sending sign-in codes and links |
 
 > **Hint** When in doubt, act as the user. Appwrite then enforces permissions for you.
 
@@ -365,7 +358,7 @@ export const appwrite = AppwriteModule.forRootAsync({ useClass: AppwriteConfigSe
 | `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off. |
 | `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.         |
 | `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.      |
-| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: emails per recipient, new accounts per IP. `false`: off.         |
+| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: see [limits](#limits-on-messages-and-accounts).                  |
 | `trustProxy`          | `false`                 | Forward `req.ip` to Appwrite. Turn it on only when your HTTP adapter trusts its proxy.                 |
 
 **Behaviour**
@@ -475,7 +468,7 @@ Pass a connection name as the second argument to use [another project](#multiple
 
 > **Warning** This service has the project's rights. No user permissions apply, and the decorator
 > authenticates nobody. It also skips the [cross-origin check](#cross-origin-protection). Rate-limit
-> public routes that use it.
+> public routes that use it. For sign-in, sign-up and recovery, use [`@AuthFlow()`](#sessions).
 
 ### Building clients yourself
 
@@ -716,47 +709,58 @@ With `auth.cacheTtl` on, a guest who adds an email can stay refused for that lon
 
 ## Sessions
 
-`AppwriteSessionService` follows Appwrite's server-side rendering pattern: your server creates the
-session with its API key and keeps the secret in an `HttpOnly` cookie, so browser scripts never see
-it. The API key needs the `sessions.write` scope.
+`@AuthFlow()` gives a route the sign-in and account methods for the current request. Sessions follow
+Appwrite's server-side rendering pattern: your server creates them with its API key and keeps the
+secret in an `HttpOnly` cookie, so browser scripts never see it.
 
-| Method                                | What it does                                                    |
-| ------------------------------------- | --------------------------------------------------------------- |
-| `signInWithPassword(req, body, res?)` | Email and password. `body.duration` sets the length in seconds. |
-| `signInWithToken(req, body, res?)`    | `userId` and `secret` from a magic link or a one-time code.     |
-| `createOAuthUrl(res, options)`        | Starts an OAuth2 sign-in and returns the provider's URL.        |
-| `completeOAuth(req, res)`             | Finishes the OAuth2 sign-in on your callback route.             |
-| `signOut(req, res?)`                  | Ends the session and clears the cookie.                         |
-| `setSessionCookie(res, session)`      | Sets the cookie, for flows of your own.                         |
-| `clearSessionCookie(res)`             | Clears the cookie.                                              |
+| Method                                                      | What it does                                        |
+| ----------------------------------------------------------- | --------------------------------------------------- |
+| `signInWithPassword(body)`                                  | Email and password. `duration` sets the length (s). |
+| `signInWithToken(body)`                                     | `userId` and `secret` from a magic link or a code   |
+| `startPasskeySignIn()`, `completePasskeySignIn(body)`       | [Passkey](#passkeys) sign-in                        |
+| `createOAuthUrl(options)`, `completeOAuth()`                | [OAuth2](#oauth2-sign-in) sign-in                   |
+| `signOut()`                                                 | Ends the session and clears the cookie              |
+| `signUp(body)`                                              | Creates an account and signs it in                  |
+| `signInAsGuest()`                                           | Signs in a new anonymous user                       |
+| `sendEmailVerification(link)`                               | Emails the signed-in user a verification link       |
+| `completeEmailVerification(body)`                           | Verifies the address from that link                 |
+| `sendRecoveryLink(link)`, `completeRecovery(body)`          | Password reset by link                              |
+| `sendRecoveryCode(email)`, `completeRecoveryWithCode(body)` | Password reset by code                              |
+
+**API key scopes:** `sessions.write`. `completeRecoveryWithCode()` also needs `users.read`.
+
+- Import the type with `type`, as in `import { AuthFlow, type AppwriteAuthFlow }`. TypeScript requires
+  it for a decorated parameter.
+- It authenticates nobody, so mark sign-in routes `@Public()`.
+- It works in HTTP routes, on Express and Fastify, and in [GraphQL](#graphql-and-websockets) queries
+  and mutations. WebSocket and microservice handlers get an error.
+- `@AuthFlow('name')` uses [another project](#multiple-projects).
 
 ### OAuth2 sign-in
 
 ```ts
 // oauth.controller.ts
-import { Controller, Get, Req, Res } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AppwriteSessionService, Public } from 'nestjs-appwrite-sdk';
+import { Controller, Get, Redirect } from '@nestjs/common';
+import { type AppwriteAuthFlow, AuthFlow, Public } from 'nestjs-appwrite-sdk';
 
 @Public()
 @Controller('auth')
 export class OAuthController {
-  constructor(private readonly sessions: AppwriteSessionService) {}
-
   @Get('google')
-  async google(@Res() res: Response) {
-    const url = await this.sessions.createOAuthUrl(res, {
+  @Redirect()
+  async google(@AuthFlow() flow: AppwriteAuthFlow) {
+    const url = await flow.createOAuthUrl({
       provider: 'google',
       callbackUrl: 'https://api.example.com/auth/callback',
       // failureUrl and scopes are optional
     });
-    res.redirect(url);
+    return { url };
   }
 
   @Get('callback')
-  async callback(@Req() req: Request, @Res() res: Response) {
-    await this.sessions.completeOAuth(req, res);
-    res.redirect('https://app.example.com');
+  @Redirect('https://app.example.com')
+  async callback(@AuthFlow() flow: AppwriteAuthFlow) {
+    await flow.completeOAuth();
   }
 }
 ```
@@ -766,19 +770,48 @@ export class OAuthController {
 
 ### Mobile and API clients
 
-Call a sign-in method **without** a response argument. No cookie is set, and you get the full
-session, secret included. The client stores it and sends it back in `X-Appwrite-Session`.
+Pass `{ cookie: false }` to a sign-in method. No cookie is set, and you get the full session, secret
+included. The client stores it and sends it back in `X-Appwrite-Session`.
+
+```ts
+// app-auth.controller.ts
+import { Body, Controller, HttpCode, Post } from '@nestjs/common';
+import { type AppwriteAuthFlow, AuthFlow, Public } from 'nestjs-appwrite-sdk';
+
+@Controller('app/auth')
+export class AppAuthController {
+  @Public()
+  @Post('sign-in')
+  signIn(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: { email: string; password: string }) {
+    return flow.signInWithPassword(body, { cookie: false });
+  }
+
+  @Post('sign-out')
+  @HttpCode(204)
+  signOut(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.signOut({ cookie: false });
+  }
+}
+```
+
+Without `{ cookie: false }`, a method that uses cookies throws when there is no response to set them
+on, or when `sessionCookieName` is `false`. It never returns the secret by accident. OAuth2 needs
+cookies.
 
 ### What the service protects
 
 - **The cookie** is `HttpOnly`, `Secure` and `SameSite=Lax` by default, and expires with the session.
-- **The returned session** has no secret and no OAuth2 provider tokens when a response is passed, so
+- **The returned session** has no secret and no OAuth2 provider tokens when a cookie is set, so
   returning it from a route leaks nothing.
-- **Login CSRF:** sign-in and sign-out reject cross-origin form posts, so another site can't sign a
-  visitor in to an attacker's account.
+- **Cross-site requests:** sign-in, sign-out, sign-up, passkey and recovery calls refuse cross-origin
+  form posts, so another site can't sign a visitor in to an attacker's account.
 - **OAuth2 state:** a random `state` is stored in a 10-minute cookie and checked on the callback. A
   link that didn't start in the same browser gets `403`.
+- **Passkey challenges** are kept in a cookie, so only the browser that started a sign-in can finish
+  it.
 - **The previous session:** signing in again ends the session the browser had before.
+- **Accounts stay hidden** during [password recovery](#password-recovery): known and unknown emails
+  get the same answers.
 
 ### Brute-force protection
 
@@ -835,43 +868,74 @@ await app.listen(3000);
 
 An API that only takes tokens in headers should set `sessionCookieName: false`.
 
+### Limits on messages and accounts
+
+The `accountLimit` option caps what callers can make Appwrite do before they sign in:
+
+- 5 recovery or verification emails per recipient per hour, and 25 per IP address;
+- 20 new accounts per IP address per hour, counting sign-ups and guests together.
+
+Every attempt counts, whatever comes of it, and the next one gets `429` with `retryAfter`. Like the
+sign-in limit, the counts live in each process's memory and use `req.ip`.
+
+### Using the service in middleware
+
+`AppwriteSessionService` has the same methods, taking the request first and, where cookies are
+involved, the response last. Use it where you already hold both, such as middleware.
+`bindAuthFlow(sessions, req, res)` binds them into the object `@AuthFlow()` gives.
+
+```ts
+// logout.middleware.ts
+import { Injectable, type NestMiddleware } from '@nestjs/common';
+import type { NextFunction, Request, Response } from 'express';
+import { AppwriteSessionService } from 'nestjs-appwrite-sdk';
+
+@Injectable()
+export class LogoutMiddleware implements NestMiddleware {
+  constructor(private readonly sessions: AppwriteSessionService) {}
+
+  async use(req: Request, res: Response, next: NextFunction) {
+    await this.sessions.signOut(req, res);
+    next();
+  }
+}
+```
+
+> **Warning** Called **without** a response, the service's sign-in methods return the session with its
+> secret. `@AuthFlow()` does that only for `{ cookie: false }`.
+
+`setSessionCookie(res, session)` and `clearSessionCookie(res)` are there for flows of your own.
+
 ## Authentication recipes
 
-Other account journeys use the Appwrite SDK directly. These recipes show how to combine it with the
-decorators above. Your Appwrite project must be able to send email (or SMS), and the hosts of any
-redirect URLs must be platforms of the project.
+Complete controllers for the other account journeys. Your Appwrite project must be able to send email
+(or SMS), and the hosts of any redirect URLs must be platforms of the project.
 
-> **Warning** Every public route here can be abused to create accounts or send messages. Rate-limit
-> them with [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting).
+> **Warning** Public routes like these invite abuse. The package limits failed attempts, emails and
+> new accounts in each process. Add
+> [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting) when you run several
+> instances, and on routes it doesn't limit.
 
 ### Sign-up
 
 ```ts
 // sign-up.controller.ts
-import { Body, Controller, Post, Req, Res } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AppwriteAdmin, AppwriteSessionService, Public } from 'nestjs-appwrite-sdk';
-import { Account, ID } from 'node-appwrite';
+import { Body, Controller, Post } from '@nestjs/common';
+import { type AppwriteAuthFlow, AuthFlow, Public, type SignUp } from 'nestjs-appwrite-sdk';
 
 @Controller('auth')
 export class SignUpController {
-  constructor(private readonly sessions: AppwriteSessionService) {}
-
   @Public()
   @Post('sign-up')
-  async signUp(
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-    @AppwriteAdmin(Account) account: Account,
-    @Body() body: { email: string; password: string; name: string },
-  ) {
-    // Name the fields. Spreading the body would let the client choose `userId`.
-    const { email, password, name } = body;
-    await account.create({ userId: ID.unique(), email, password, name });
-    return this.sessions.signInWithPassword(req, body, res);
+  signUp(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: SignUp) {
+    return flow.signUp(body); // creates the account and signs it in
   }
 }
 ```
+
+- Only `email`, `password` and `name` reach Appwrite, and the user ID is always generated for you.
+- A taken email gets `409`, so this route does show which emails have accounts.
+- If only the sign-in step fails, the account exists and the user can sign in.
 
 ### Passwordless sign-in
 
@@ -880,16 +944,13 @@ magic links, email codes and phone codes.
 
 ```ts
 // passwordless.controller.ts
-import { Body, Controller, Post, Req, Res } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AppwriteAdmin, AppwriteSessionService, Public } from 'nestjs-appwrite-sdk';
+import { Body, Controller, Post } from '@nestjs/common';
+import { AppwriteAdmin, type AppwriteAuthFlow, AuthFlow, Public } from 'nestjs-appwrite-sdk';
 import { Account, ID } from 'node-appwrite';
 
 @Public()
 @Controller('auth')
 export class PasswordlessController {
-  constructor(private readonly sessions: AppwriteSessionService) {}
-
   @Post('magic-link')
   async magicLink(@AppwriteAdmin(Account) account: Account, @Body() body: { email: string }) {
     const token = await account.createMagicURLToken({
@@ -907,81 +968,97 @@ export class PasswordlessController {
   }
 
   @Post('token') // body: { userId, secret: <the code or the link's secret> }
-  token(
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-    @Body() body: { userId: string; secret: string },
-  ) {
-    return this.sessions.signInWithToken(req, body, res);
+  token(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: { userId: string; secret: string }) {
+    return flow.signInWithToken(body);
   }
 }
 ```
 
-> **Warning** These calls **create a new account** for an unknown email or phone. Appwrite can include
-> the secret in responses to API key calls, so return only the `userId`. Finish a magic link with a
-> `POST` from your page, not with a `GET` route.
+> **Warning** The package doesn't limit or origin-check the two sending routes, so put
+> `ThrottlerGuard` on them. These calls **create a new account** for an unknown email or phone.
+> Appwrite can include the secret in responses to API key calls, so return only the `userId`. Finish a
+> magic link with a `POST` from your page, not with a `GET` route.
 
 ### Email verification
 
 ```ts
 // verification.controller.ts
 import { Body, Controller, HttpCode, Post } from '@nestjs/common';
-import { AppwriteSession } from 'nestjs-appwrite-sdk';
-import { Account } from 'node-appwrite';
+import {
+  type AppwriteAuthFlow,
+  AuthFlow,
+  type EmailConfirmation,
+  Public,
+} from 'nestjs-appwrite-sdk';
 
 @Controller('auth/verify-email')
 export class VerificationController {
-  @Post('send')
+  @Post('send') // for the signed-in user
   @HttpCode(204)
-  async send(@AppwriteSession(Account) account: Account) {
-    await account.createEmailVerification({ url: 'https://app.example.com/verify' });
+  send(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.sendEmailVerification({ url: 'https://app.example.com/verify' });
   }
 
+  @Public() // the link may open in another browser
   @Post('confirm')
   @HttpCode(204)
-  async confirm(
-    @AppwriteSession(Account) account: Account,
-    @Body() body: { userId: string; secret: string },
-  ) {
-    await account.updateEmailVerification(body);
+  confirm(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: EmailConfirmation) {
+    return flow.completeEmailVerification(body);
   }
 }
 ```
 
-The user must be signed in on both routes. Then protect others with `@RequireVerifiedEmail()`.
+Your page at `url` reads `userId` and `secret` from its query and posts them to `confirm`. Then
+`@RequireVerifiedEmail()` lets the user through at once, even with `auth.cacheTtl` on (in the process
+that handled the request).
 
 ### Password recovery
 
 ```ts
 // recovery.controller.ts
 import { Body, Controller, HttpCode, Post } from '@nestjs/common';
-import { AppwriteAdmin, Public, isAppwriteException } from 'nestjs-appwrite-sdk';
-import { Account } from 'node-appwrite';
+import {
+  type AppwriteAuthFlow,
+  AuthFlow,
+  type PasswordReset,
+  type PasswordResetByCode,
+  Public,
+} from 'nestjs-appwrite-sdk';
 
 @Public()
 @Controller('auth/recovery')
 export class RecoveryController {
-  @Post('send')
+  @Post('link') // your page at `url` receives ?userId=…&secret=…
   @HttpCode(204)
-  async send(@AppwriteAdmin(Account) account: Account, @Body() body: { email: string }) {
-    try {
-      await account.createRecovery({ email: body.email, url: 'https://app.example.com/reset' });
-    } catch (error) {
-      // Answer the same either way, so nobody learns which emails have accounts.
-      if (!(isAppwriteException(error) && error.type === 'user_not_found')) throw error;
-    }
+  sendLink(@AuthFlow() flow: AppwriteAuthFlow, @Body('email') email: string) {
+    return flow.sendRecoveryLink({ email, url: 'https://app.example.com/reset' });
   }
 
-  @Post('confirm')
+  @Post('link/confirm')
   @HttpCode(204)
-  async confirm(
-    @AppwriteAdmin(Account) account: Account,
-    @Body() body: { userId: string; secret: string; password: string },
-  ) {
-    await account.updateRecovery(body);
+  confirmLink(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: PasswordReset) {
+    return flow.completeRecovery(body);
+  }
+
+  @Post('code') // or a code to type in, for apps without a reset page
+  @HttpCode(204)
+  sendCode(@AuthFlow() flow: AppwriteAuthFlow, @Body('email') email: string) {
+    return flow.sendRecoveryCode(email);
+  }
+
+  @Post('code/confirm')
+  @HttpCode(204)
+  confirmCode(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: PasswordResetByCode) {
+    return flow.completeRecoveryWithCode(body);
   }
 }
 ```
+
+- Sending answers the same for known and unknown emails, and never returns the token. So does a
+  wrong code.
+- Set `url` in your code, never from the request.
+- Wrong codes are [limited](#brute-force-protection) per account, across IP addresses.
+- Appwrite ends the user's sessions after a reset, unless the project turns that off.
 
 ### Guest sign-in
 
@@ -1000,8 +1077,9 @@ export class GuestController {
 }
 ```
 
-It refuses cross-origin requests and allows 20 new accounts per IP address per hour
-(`accountLimit.maxSignUps`, shared with `signUp()`). Each call creates a new guest.
+It refuses cross-origin requests and counts toward the [account limit](#limits-on-messages-and-accounts).
+Each call creates a new guest and replaces the browser's session, so don't call it for someone who is
+signed in.
 
 A guest keeps their data when they later add an email and password with `account.updateEmail()` on a
 signed-in route.
@@ -1105,16 +1183,18 @@ Mark the routes that finish the sign-in with `@AllowPendingMfa()`:
 
 ```ts
 // mfa.controller.ts
-import { Body, Controller, Delete, HttpCode, Post, Req, Res } from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { AllowPendingMfa, AppwriteSession, AppwriteSessionService } from 'nestjs-appwrite-sdk';
+import { Body, Controller, Delete, HttpCode, Post } from '@nestjs/common';
+import {
+  AllowPendingMfa,
+  AppwriteSession,
+  type AppwriteAuthFlow,
+  AuthFlow,
+} from 'nestjs-appwrite-sdk';
 import { Account, AuthenticationFactor } from 'node-appwrite';
 
 @AllowPendingMfa()
 @Controller('auth/mfa')
 export class MfaController {
-  constructor(private readonly sessions: AppwriteSessionService) {}
-
   @Post('challenge')
   async challenge(@AppwriteSession(Account) account: Account) {
     const challenge = await account.createMFAChallenge({ factor: AuthenticationFactor.Totp });
@@ -1132,8 +1212,8 @@ export class MfaController {
 
   @Delete('session')
   @HttpCode(204)
-  cancel(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    return this.sessions.signOut(req, res);
+  cancel(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.signOut();
   }
 }
 ```
@@ -1627,6 +1707,9 @@ export class MeResolver {
   handshake gets the same [cross-origin check](#cross-origin-protection) as a form post, which blocks
   cross-site WebSocket hijacking.
 - **Microservices** are denied unless the handler is `@Public()`.
+- **`@AuthFlow()`** works in queries and mutations. To use cookies, put the response in the context:
+  `context: ({ req, res }) => ({ req, res })`. Make sign-ins mutations, since the cross-origin check
+  skips `GET` requests.
 
 `@PageQuery()` and webhooks work over HTTP only.
 
@@ -1947,8 +2030,10 @@ What the fake supports:
   `@OptionalAuth()`, and access rules always apply.
 - **Cookies:** session cookies are `HttpOnly`, `Secure` and `SameSite=Lax`, with
   [cross-origin protection](#cross-origin-protection), including WebSocket handshakes.
-- **Sign-in:** rejects login CSRF, binds OAuth2 to the browser with `state`, limits failed attempts,
-  and never returns the secret to a browser.
+- **Sign-in:** rejects login CSRF, binds OAuth2 and passkeys to the browser, limits failed attempts,
+  and returns the secret only when asked to with `{ cookie: false }`.
+- **Account journeys:** emails and new accounts are limited, and password recovery doesn't show which
+  emails have accounts.
 - **Errors:** Appwrite `5xx` errors and setup errors reach clients as a generic `502`.
 - **Webhooks and files:** signatures are checked in constant time. Downloads are shown inline only
   when the type can't run scripts.
@@ -1958,9 +2043,9 @@ What the fake supports:
 
 - [ ] Use [`helmet`](https://docs.nestjs.com/security/helmet) and an explicit CORS setup.
 - [ ] Set `trust proxy` correctly behind a load balancer, so `req.ip` is the client's address.
-- [ ] Rate-limit sign-in, sign-up, the start of a passkey sign-in and every route that sends email or
-      SMS. Register `ThrottlerGuard` **before** `AppwriteAuthGuard`, since each request with
-      credentials calls Appwrite.
+- [ ] Add `ThrottlerGuard` on the start of a passkey sign-in, on routes that send sign-in links or
+      codes, and everywhere the built-in limits apply if you run several instances. Register it
+      **before** `AppwriteAuthGuard`, since each request with credentials calls Appwrite.
 - [ ] Keep the API key in the environment, with only the scopes you use.
 - [ ] Validate request bodies with a `ValidationPipe`.
 - [ ] Keep `GET` routes free of side effects.
@@ -1976,6 +2061,11 @@ What the fake supports:
 | `403 Cross-origin request with a session cookie was rejected` | Add your frontend to `csrf.trustedOrigins`.                                                                |
 | `502 The Appwrite service did not complete the request`       | Appwrite failed, or your setup did. Check the key's scopes and expiry, the project ID and the endpoint.    |
 | `429 Too many failed sign-in attempts`                        | The [sign-in limit](#brute-force-protection). Behind a proxy, check that `req.ip` is the client's address. |
+| `429 Too many messages requested` or `sign-ups`               | The [account limit](#limits-on-messages-and-accounts). Check `req.ip` behind a proxy too.                  |
+| `403 Cross-origin sign-in or account request was rejected`    | Add your frontend to `csrf.trustedOrigins`.                                                                |
+| `there is no response to set cookies on`                      | In GraphQL, add `res` to the context. Or pass `{ cookie: false }`.                                         |
+| `"sessionCookieName" is false`                                | Pass `{ cookie: false }` to the sign-in method.                                                            |
+| `502` when a passkey sign-in starts                           | Set up passkeys in the project: a relying party ID and a web platform.                                     |
 | `@CurrentUser() needs AppwriteAuthGuard on this route`        | Register the guard as `APP_GUARD`, or add `@UseGuards(AppwriteAuthGuard)`.                                 |
 | `an admin client needs "apiKey"`                              | Set `apiKey` in the module options.                                                                        |
 | `the session has no secret`                                   | The API key is missing, or lacks the `sessions.write` scope.                                               |
@@ -1995,7 +2085,7 @@ What the fake supports:
 | Guard and auth     | `AppwriteAuthGuard`, `AppwriteAuthService`                                                                                                                          |
 | Route access       | `Public`, `OptionalAuth`, `AllowPendingMfa`, `RequireLabels`, `RequireTeam`, `RequireTeamFromParam`, `RequireVerifiedEmail`, `RequireRecentSignIn`, `DenyAnonymous` |
 | Request data       | `CurrentUser`, `AppwriteSession`, `AppwriteAuth`, `UserTable`, `UserRow`, `PageQuery`                                                                               |
-| Sessions           | `AppwriteSessionService`                                                                                                                                            |
+| Sessions           | `AuthFlow`, `bindAuthFlow`, `AppwriteSessionService`                                                                                                                |
 | Data               | `TableRepository`, `withTransaction`, `paginate`, `listAll`, `ownerPermissions`, `teamPermissions`, `signedInReadPermissions`, `publicReadPermissions`              |
 | Files              | `uploadFile`, `downloadFile`, `cleanFileName`, `contentDisposition`                                                                                                 |
 | Webhooks           | `AppwriteWebhook`, `WebhookEvent`, `AppwriteWebhookGuard`, `signAppwriteWebhook`, `OnAppwriteEvent`, `AppwriteEventsModule`, `AppwriteEventDispatcher`              |

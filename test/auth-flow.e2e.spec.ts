@@ -25,6 +25,7 @@ import {
   AppwriteExceptionFilter,
   AppwriteModule,
   AuthFlow,
+  type TokenSignIn,
 } from '../src/index.js';
 import { FakeAppwrite } from '../src/testing/index.js';
 
@@ -59,6 +60,11 @@ class AuthController {
   @Post('sign-in/app')
   signInApp(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: Credentials) {
     return flow.signInWithPassword(body, { cookie: false });
+  }
+
+  @Post('sign-in/token')
+  signInWithToken(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: TokenSignIn) {
+    return flow.signInWithToken(body);
   }
 
   @Post('sign-out')
@@ -163,6 +169,21 @@ describe.each([
 
     expect(fake.requests).toEqual([]);
   });
+
+  it.each(['/auth/sign-in/token', '/auth/sign-out'])(
+    'rejects a cross-origin POST to %s before calling Appwrite or touching cookies',
+    async (path) => {
+      const res = await request(server())
+        .post(path)
+        .set('Cookie', `a_session_fake-project=${fake.createSession('ana')}`)
+        .set('Sec-Fetch-Site', 'cross-site')
+        .send({ userId: 'ana', secret: fake.createToken('ana') })
+        .expect(403);
+
+      expect(cookiesOf(res)).toEqual([]);
+      expect(fake.requests).toEqual([]);
+    },
+  );
 
   it('shows global pipes a plain object, not a class to transform it into', async () => {
     await signIn().expect(201);

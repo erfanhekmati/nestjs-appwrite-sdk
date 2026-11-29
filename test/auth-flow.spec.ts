@@ -170,6 +170,18 @@ describe('bindAuthFlow()', () => {
     });
   });
 
+  it('returns nothing from the methods that send mail, so no token can leak', async () => {
+    fake.addUser({ $id: 'cy', email: 'cy@example.com', emailVerification: false });
+    const request = post({ 'x-appwrite-session': fake.createSession('cy') });
+    const flow = bindAuthFlow(sessionService(), request);
+    const url = callbackUrl;
+
+    await expect(flow.sendRecoveryLink({ email: 'cy@example.com', url })).resolves.toBeUndefined();
+    await expect(flow.sendRecoveryCode('cy@example.com')).resolves.toBeUndefined();
+    await expect(flow.sendEmailVerification({ url })).resolves.toBeUndefined();
+    expect(fake.emails).toHaveLength(3);
+  });
+
   it('keeps working when a method is taken off the flow', async () => {
     const { signInWithPassword } = bindAuthFlow(sessionService(), post(), recorder().response);
 

@@ -83,6 +83,14 @@ All notable changes to this package. The format follows
 - With `auth.cacheTtl` on, a session could stay cached after sign-out or `signOutAllUsers()` when
   another request was verifying it at that moment.
 
+### Security
+
+For anyone who used `AppwriteSessionService` from the repository before this release:
+
+- Sign-ins sent in parallel could get past `signInLimit`: of 200 wrong passwords sent at once, 97
+  reached Appwrite with a limit of 10.
+- One-time codes could be guessed from many IP addresses, including through the OAuth2 callback.
+
 ## 1.0.0-alpha.0
 
 First preview: `AppwriteModule` (`forRoot`, `forRootAsync`, `forFeature`, named connections),

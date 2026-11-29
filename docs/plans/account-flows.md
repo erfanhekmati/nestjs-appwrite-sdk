@@ -1,6 +1,6 @@
 # Plan: `@AuthFlow()` and account flows
 
-Status: phases 0 to 5 implemented; phase 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Status: implemented. The real-server check has **not** been run, so not ready for a stable release. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
 Appwrite server source for 2.7.0 to 2.7.4.
 
 ## Goal
@@ -227,14 +227,36 @@ Changed while building:
 
 ### Phase 6: fake, docs, real server
 
-- [ ] `FakeAppwrite`: the new endpoints, built in the phase that needs them, plus `recoveryCode` and
+- [x] `FakeAppwrite`: the new endpoints, built in the phase that needs them, plus `recoveryCode` and
       a way to read the links "sent". It mirrors the decoy user ID for unknown emails. Passkeys accept
       a canned credential; the fake doesn't do WebAuthn.
-- [ ] README: move every recipe to `@AuthFlow()`, keep one section on the service for middleware, list
+- [x] README: move every recipe to `@AuthFlow()`, keep one section on the service for middleware, list
       the API key scopes (`sessions.write`, plus `users.read` for recovery codes).
-- [ ] CHANGELOG entries, including the limiter fix as a security fix.
+- [x] CHANGELOG entries, including the limiter fix as a security fix.
 - [ ] Run each flow once against Appwrite 2.7.0 and 2.7.4 and record the result here. Needs a test
       project with SMTP, and an API key you enter yourself. **Not done means not released as stable.**
+
+To run the real-server check, once for each server version:
+
+1. Create a throwaway project with email sending, and a web platform for `localhost`. Set its passkey
+   relying party ID to `localhost`.
+2. Copy `.env.example` to `.env.verify` and fill it in. Git ignores that file.
+3. Run `npm run build`, then `node --env-file=.env.verify scripts/verify-appwrite.mjs`, and paste the
+   emailed links and code when asked.
+4. The report lands in `docs/plans/appwrite-<version>.md`.
+
+The script was tried against `FakeAppwrite` only. 13 of its 18 checks pass there; the other 5 need
+endpoints or limits the fake doesn't have: creating a user token, deleting users, rate limits and
+passkey registration (2 checks). Its software passkey has never been checked by a real server.
+
+Changed while building:
+
+- Sending magic links and email codes isn't a flow method, so the passwordless recipe still uses
+  `@AppwriteAdmin()` to send, and says to rate-limit those routes.
+- Every other README sign-in example uses `@AuthFlow()`. The middleware section uses the service.
+- Removing each rule in turn showed that nothing tested the cross-origin check of `signInWithToken`
+  and `signOut`. Tests were added for those, for `userId` in a code reset, for
+  `sendEmailVerification` on an unguarded route, and for mail methods returning nothing.
 
 ## Known limits
 
@@ -259,7 +281,9 @@ and ID-token sign-in, and guards for named connections.
 
 ## Done when
 
-- No README example for these flows uses `@Req()` or `@Res()`, except the middleware section.
-- All five rules above have tests that fail when the rule is removed.
-- Existing tests pass without edits, apart from tests that assert the old limiter's internals.
-- The real-server results are recorded in this file.
+| Condition                                                                                    | State                                    |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| No README example for these flows uses `@Req()` or `@Res()`, except the middleware section.  | Met. No example uses them at all.        |
+| All five rules above have tests that fail when the rule is removed.                          | Met: 27 of 27 removals made a test fail. |
+| Existing tests pass without edits, apart from tests that assert the old limiter's internals. | Met.                                     |
+| The real-server results are recorded in this file.                                           | **Not met.**                             |

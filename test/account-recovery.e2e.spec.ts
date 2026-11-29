@@ -39,6 +39,14 @@ class AccountController {
     return flow.sendEmailVerification({ url: verifyUrl });
   }
 
+  /** No guard checks this route, so only the method itself does. */
+  @Public()
+  @Post('verification/unguarded')
+  @HttpCode(204)
+  sendUnguarded(@AuthFlow() flow: AppwriteAuthFlow) {
+    return flow.sendEmailVerification({ url: verifyUrl });
+  }
+
   @Public()
   @Post('verification/complete')
   @HttpCode(204)
@@ -316,6 +324,24 @@ describe('account flows', () => {
       });
     });
 
+    it('takes the user from the email, not from a userId in the body', async () => {
+      fake.addUser({ $id: 'ben', email: 'ben@example.com' });
+
+      await post('recovery/code/complete', {
+        email: 'ana@example.com',
+        code: '000000',
+        password: newPassword,
+        userId: 'ben',
+        secret: fake.recoveryCode,
+      }).expect(401);
+
+      expect(codeChecks()[0]!.body).toEqual({
+        userId: 'ana',
+        secret: '000000',
+        password: newPassword,
+      });
+    });
+
     it('answers an unknown address like a wrong code', async () => {
       const wrongCode = await completeCode('ana@example.com', '000000').expect(401);
       const unknown = await completeCode('nobody@example.com', '000000').expect(401);
@@ -448,12 +474,15 @@ describe('account flows', () => {
     expect(fake.requests).toEqual([]);
   });
 
-  it('refuses a cross-origin request to verify an email with the session cookie', async () => {
-    await post('verification')
-      .set('Cookie', `a_session_fake-project=${fake.createSession('ana')}`)
-      .set('Sec-Fetch-Site', 'cross-site')
-      .expect(403);
+  it.each(['verification', 'verification/unguarded'])(
+    'refuses a cross-origin POST to %s that carries the session cookie',
+    async (route) => {
+      await post(route)
+        .set('Cookie', `a_session_fake-project=${fake.createSession('ana')}`)
+        .set('Sec-Fetch-Site', 'cross-site')
+        .expect(403);
 
-    expect(fake.requests).toEqual([]);
-  });
+      expect(fake.requests).toEqual([]);
+    },
+  );
 });
