@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { BadRequestException, ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { Account, type Models, type OAuthProvider } from 'node-appwrite';
 import type { AppwriteAuthService } from '../auth/appwrite-auth.service.js';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
@@ -16,6 +16,7 @@ import {
 } from '../errors/appwrite-exception.utils.js';
 import { AttemptLimiter } from './attempt-limiter.js';
 import { type ResponseLike, appendSetCookie, serializeCookie } from './cookies.js';
+import { tooManyRequests } from './fixed-windows.js';
 
 /** Upper bound on the time between OAuth2 redirect and callback. */
 const OAUTH_STATE_TTL_SECONDS = 600;
@@ -187,6 +188,9 @@ export class AppwriteSessionService {
     } catch (error) {
       // Already expired or deleted.
       if (!(isAppwriteException(error) && error.code === 401)) throw error;
+    } finally {
+      // Again, as a request verified during the delete may have cached it.
+      this.auth.forget(found.credentials);
     }
   }
 
@@ -245,16 +249,7 @@ export class AppwriteSessionService {
   ): Promise<Models.Session> {
     const attempt = this.limiter.reserve(request.ip || 'unknown', account, options);
     if (!attempt.allowed) {
-      const { retryAfter } = attempt;
-      throw new HttpException(
-        {
-          statusCode: HttpStatus.TOO_MANY_REQUESTS,
-          error: 'Too Many Requests',
-          message: `Too many failed sign-in attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
-          retryAfter,
-        },
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
+      throw tooManyRequests('failed sign-in attempts', attempt.retryAfter);
     }
     try {
       const session = await signIn();
@@ -294,6 +289,8 @@ export class AppwriteSessionService {
       });
     } catch {
       // Already invalid.
+    } finally {
+      this.auth.forget(credentials);
     }
   }
 

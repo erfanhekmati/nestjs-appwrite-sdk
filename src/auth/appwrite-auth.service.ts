@@ -59,16 +59,17 @@ export class AppwriteAuthService {
     const client = this.clients.createClientForCredentials(credentials);
     let user = this.cache.get(credentials);
     if (!user) {
+      const evictions = this.cache.evictions;
       try {
         user = await new Account(client).get();
       } catch (error) {
         if (isAppwriteException(error) && error.code === 401) {
-          this.cache.delete(credentials);
+          this.cache.discard(credentials);
           throw rejection(error);
         }
         throw error;
       }
-      this.cache.set(credentials, user);
+      this.cache.set(credentials, user, evictions);
     }
     return createAuthContext(user, client, credentials);
   }
@@ -76,6 +77,14 @@ export class AppwriteAuthService {
   /** Evicts from this process's cache only; other instances wait out `auth.cacheTtl`. */
   forget(credentials: AppwriteCredentials): void {
     this.cache.delete(credentials);
+  }
+
+  /**
+   * `forget()` for every session and JWT of a user, such as after changing their
+   * labels or blocking them. This process's cache only.
+   */
+  forgetUser(userId: string): void {
+    this.cache.deleteUser(userId);
   }
 
   /** Uses the API key: server SDKs dropped `account.createJWT()` in node-appwrite 28. */

@@ -578,7 +578,8 @@ export class ContextController {
 | `verify(credentials)`                          | Verifies a session or JWT.                                            |
 | `createJwt(userId, { sessionId?, duration? })` | Creates a JWT with the API key.                                       |
 | `signOutAllUsers()`                            | Ends every session and JWT in the project (Appwrite 2.7+).            |
-| `forget(credentials)`                          | Drops one user from the cache.                                        |
+| `forget(credentials)`                          | Drops one session or JWT from the cache.                              |
+| `forgetUser(userId)`                           | Drops every cached session and JWT of a user.                         |
 
 > **Hint** Since node-appwrite 28, servers can't use `account.createJWT()`. Use `createJwt()`.
 
@@ -588,9 +589,11 @@ export class ContextController {
 is fresh, a user whose session was deleted, who was blocked, or who lost a label keeps the access
 they had.
 
-The cache lives in each process, so `forget()` and `signOutAllUsers()` clear it only in the process
-that calls them. Keep the TTL to a few seconds, and leave it at `0` (the default) where losing access
-must take effect at once.
+After you change what a user may do, such as their labels, call `forgetUser(userId)`.
+
+The cache lives in each process, so `forget()`, `forgetUser()` and `signOutAllUsers()` clear it only
+in the process that calls them. Keep the TTL to a few seconds, and leave it at `0` (the default) where
+losing access must take effect at once.
 
 ## Authorization
 

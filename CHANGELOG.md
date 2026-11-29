@@ -41,6 +41,7 @@ All notable changes to this package. The format follows
 - `@OnAppwriteEvent()`, `AppwriteEventsModule` and `AppwriteEventDispatcher` route webhook events
   to methods.
 - `auth.session()` on the auth context loads the current session.
+- `AppwriteAuthService.forgetUser(userId)` drops every cached session and JWT of a user.
 - `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the
   current session.
@@ -69,6 +70,8 @@ All notable changes to this package. The format follows
 
 - Stacking `@RequireLabels()` or `@RequireTeam()` on one handler or controller enforced only the
   top one, so users who met just that one got in. All of them now apply.
+- With `auth.cacheTtl` on, a session could stay cached after sign-out or `signOutAllUsers()` when
+  another request was verifying it at that moment.
 
 ## 1.0.0-alpha.0
 

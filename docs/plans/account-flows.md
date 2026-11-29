@@ -1,6 +1,6 @@
 # Plan: `@AuthFlow()` and account flows
 
-Status: phases 0 and 1 implemented; phases 2 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Status: phases 0 to 2 implemented; phases 3 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
 Appwrite server source for 2.7.0 to 2.7.4.
 
 ## Goal
@@ -137,14 +137,23 @@ Changed while building:
 
 ### Phase 2: limits and cache eviction
 
-- [ ] New option `accountLimit: { maxSends, maxSignUps, windowMs } | false`. Defaults: 5 sends per
+- [x] New option `accountLimit: { maxSends, maxSignUps, windowMs } | false`. Defaults: 5 sends per
       email, 20 sign-ups per IP address, 1 hour. Sends also get an IP limit of 5 times `maxSends`.
       Validated like `signInLimit`.
-- [ ] These count every attempt, not only failures, and answer `429` with `retryAfter`.
-- [ ] `UserCache.deleteUser(userId)` and `AppwriteAuthService.forgetUser(userId)`, this process only.
+- [x] These count every attempt, not only failures, and answer `429` with `retryAfter`.
+- [x] `UserCache.deleteUser(userId)` and `AppwriteAuthService.forgetUser(userId)`, this process only.
 
 Tests: invalid options stop startup; limits are separate per email and per IP address; `forgetUser`
 removes every cached credential of that user and nobody else's.
+
+Changed while building:
+
+- `accountLimit` is validated and `AccountLimiter` works, but nothing calls it until phases 3 and 4.
+  Its README and changelog entries wait for them.
+- The window counting moved to `fixed-windows.ts`, which both limiters use.
+- A user lookup that was under way during an eviction is no longer cached. Without this,
+  `forgetUser()` and `signOutAllUsers()` could be undone.
+- Sign-out and a replacing sign-in evict again after deleting the session, for the same reason.
 
 ### Phase 3: email verification and recovery
 
@@ -207,6 +216,8 @@ count per IP address; a non-localhost `Origin` is not forwarded.
   per-user limit covers all instances, unless the server has `_APP_OPTIONS_ABUSE=disabled`.
 - **Lockout:** someone can use up a user's code attempts. The user can wait out the window or use the
   link flow, though Appwrite's own limit applies to that too.
+- **Blocked messages:** someone can use up the messages for an email address, so its owner gets no
+  recovery email until the window ends.
 - **Caches** in other processes keep a user until `auth.cacheTtl` ends.
 - **Unknown API key:** clients still get Appwrite's `401 user_unauthorized`, not `502`. Appwrite
   uses the same type for denied file access, so mapping it needs its own decision.

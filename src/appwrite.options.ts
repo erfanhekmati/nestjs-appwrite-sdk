@@ -12,6 +12,11 @@ import {
   resolveRetryOptions,
 } from './client/resilience.js';
 import {
+  type AccountLimitOptions,
+  type ResolvedAccountLimit,
+  resolveAccountLimit,
+} from './session/account-limiter.js';
+import {
   type ResolvedSignInLimit,
   type SignInLimitOptions,
   resolveSignInLimit,
@@ -56,6 +61,12 @@ export interface AppwriteModuleOptions {
    */
   signInLimit?: SignInLimitOptions | false;
   /**
+   * Messages and sign-ups allowed to callers who haven't signed in, every attempt
+   * counted. Defaults to 5 messages per recipient and 20 sign-ups per IP address
+   * per hour.
+   */
+  accountLimit?: AccountLimitOptions | false;
+  /**
    * Forward `request.ip` on admin clients. Enable only when the HTTP adapter
    * trusts its proxy; otherwise clients choose their own IP. Defaults to `false`.
    */
@@ -94,8 +105,10 @@ export interface ResolvedAppwriteOptions extends Omit<
   | 'webhooks'
   | 'retry'
   | 'signInLimit'
+  | 'accountLimit'
 > {
   signInLimit: ResolvedSignInLimit;
+  accountLimit: ResolvedAccountLimit;
   webhooks: Record<string, { url: string; signatureKeys: string[] }>;
   retry: ResolvedRetryOptions;
   sessionCookieName: string | false;
@@ -223,6 +236,7 @@ export function resolveAppwriteOptions(
     webhooks,
     retry: resolveRetryOptions(options.retry, where),
     signInLimit: resolveSignInLimit(options.signInLimit, where),
+    accountLimit: resolveAccountLimit(options.accountLimit, where),
     endpoint: endpoint.replace(/\/+$/, ''),
     projectId,
     sessionCookieName,

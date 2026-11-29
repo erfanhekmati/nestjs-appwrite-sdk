@@ -1,3 +1,5 @@
+import { type Counter, FixedWindows, PER_IP_FACTOR, countAll } from './fixed-windows.js';
+
 export interface SignInLimitOptions {
   /**
    * Per IP and account, per window. Also per account across all IP addresses for
@@ -9,10 +11,6 @@ export interface SignInLimitOptions {
 }
 
 export type ResolvedSignInLimit = Required<SignInLimitOptions> & { enabled: boolean };
-
-/** Per-IP budget across all accounts, as a multiple of the per-account limit. */
-const PER_IP_FACTOR = 5;
-const MAX_KEYS = 10_000;
 
 export function resolveSignInLimit(
   options: SignInLimitOptions | false | undefined,
@@ -33,17 +31,6 @@ export function resolveSignInLimit(
   return resolved;
 }
 
-interface Window {
-  attempts: number;
-  resetAt: number;
-}
-
-interface Counter {
-  windows: Map<string, Window>;
-  key: string;
-  max: number;
-}
-
 /** An attempt that was counted, or the seconds to wait before another is allowed. */
 export type Reservation =
   | { allowed: false; retryAfter: number }
@@ -62,18 +49,20 @@ export type Reservation =
  */
 export class AttemptLimiter {
   /** Keyed by IP address, alone or with an account. */
-  private readonly byAddress = new Map<string, Window>();
+  private readonly byAddress: FixedWindows;
   /** Kept apart, so attempts that aren't counted per account can't push these out. */
-  private readonly byAccount = new Map<string, Window>();
+  private readonly byAccount: FixedWindows;
 
   constructor(
     private readonly limit: ResolvedSignInLimit,
-    private readonly now: () => number = Date.now,
-  ) {}
+    now: () => number = Date.now,
+  ) {
+    this.byAddress = new FixedWindows(limit.windowMs, now);
+    this.byAccount = new FixedWindows(limit.windowMs, now);
+  }
 
   /**
-   * Checks the limits and counts the attempt in one synchronous step, so that
-   * attempts made in parallel can't all pass the check. It stays counted, as a
+   * Checks the limits and counts the attempt in one step. It stays counted, as a
    * failure, unless it is taken back.
    *
    * `perAccount` also counts the account across all IP addresses, for secrets
@@ -93,55 +82,15 @@ export class AttemptLimiter {
       counters.push({ windows: this.byAccount, key: name, max: maxFailures });
     }
 
-    const retryAfter = Math.max(...counters.map((counter) => this.waitFor(counter)));
-    if (retryAfter > 0) return { allowed: false, retryAfter };
-
-    const taken = counters.map((counter) => this.count(counter));
-    // Emptied as it runs, so a second call takes nothing more back.
-    const refund = () => taken.splice(0).forEach((takeBack) => takeBack());
+    const counted = countAll(counters);
+    if (!counted.allowed) return counted;
     return {
       allowed: true,
-      refund,
+      refund: counted.takeBack,
       succeed: () => {
-        refund();
+        counted.takeBack();
         this.byAddress.delete(pair);
       },
     };
-  }
-
-  /** Seconds until the counter allows another attempt, or 0. */
-  private waitFor({ windows, key, max }: Counter): number {
-    const window = this.current(windows, key);
-    return window && window.attempts >= max ? Math.ceil((window.resetAt - this.now()) / 1000) : 0;
-  }
-
-  /** @returns takes this one attempt back */
-  private count({ windows, key }: Counter): () => void {
-    const window = this.current(windows, key) ?? {
-      attempts: 0,
-      resetAt: this.now() + this.limit.windowMs,
-    };
-    window.attempts++;
-    windows.delete(key);
-    windows.set(key, window);
-    while (windows.size > MAX_KEYS) {
-      const oldest = windows.keys().next().value;
-      if (oldest === undefined) break;
-      windows.delete(oldest);
-    }
-    return () => {
-      // The window itself, so an attempt never comes out of a later one.
-      window.attempts--;
-      if (window.attempts === 0 && windows.get(key) === window) windows.delete(key);
-    };
-  }
-
-  private current(windows: Map<string, Window>, key: string): Window | undefined {
-    const window = windows.get(key);
-    if (window && window.resetAt <= this.now()) {
-      windows.delete(key);
-      return undefined;
-    }
-    return window;
   }
 }
