@@ -778,13 +778,29 @@ session, secret included. The client stores it and sends it back in `X-Appwrite-
 
 ### Brute-force protection
 
-Appwrite doesn't rate-limit requests that carry an API key, so the service limits failed sign-ins
-itself and answers `429` once the limit is hit. By default that is 10 failures per IP address and
-account in 15 minutes, and 50 per IP address across all accounts.
+Appwrite doesn't rate-limit password sign-ins that carry an API key, so the service limits failed
+sign-ins itself and answers `429` once the limit is hit. By default, in 15 minutes, that is:
 
+- 10 failures per IP address and account;
+- 50 failures per IP address across all accounts;
+- 10 failures per user across all IP addresses for secrets short enough to guess, such as 6-digit
+  codes, so changing address buys no more guesses.
+
+How the counting works:
+
+- An attempt counts from the moment it starts, so sending many at once doesn't get past the limit. It
+  is taken back when the sign-in succeeds, or fails for a reason unrelated to what the caller sent,
+  such as an outage or a problem with your API key. So more than 10 sign-ins in progress at once for
+  one account and address are refused too.
+- A correct sign-in clears the failures of that account at that address.
+- The per-user count means that someone who knows a user ID can block that user's code sign-ins until
+  the window ends. Passwords, magic links and OAuth2 aren't affected.
+- From version 2.7.2, Appwrite also limits some code checks itself, token sign-in among them, even
+  with an API key. Earlier versions don't.
 - The limit uses `req.ip`. Behind a proxy, tell your adapter to trust it (Express `trust proxy`,
   Fastify `trustProxy`), so `req.ip` is the client's address rather than the proxy's.
-- The counts live in each process. With several instances, also put
+- The counts live in each process's memory, which holds a limited number of them. With several
+  instances, also put
   [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting) with shared storage on the
   sign-in routes.
 
@@ -843,7 +859,9 @@ export class SignUpController {
     @AppwriteAdmin(Account) account: Account,
     @Body() body: { email: string; password: string; name: string },
   ) {
-    await account.create({ userId: ID.unique(), ...body });
+    // Name the fields. Spreading the body would let the client choose `userId`.
+    const { email, password, name } = body;
+    await account.create({ userId: ID.unique(), email, password, name });
     return this.sessions.signInWithPassword(req, body, res);
   }
 }
@@ -1804,7 +1822,8 @@ it('knows the caller', async () => {
 | -------------------------------------------- | ------------------------------------------------------------- |
 | `addUser(user, { password? })`               | Adds a user; a password enables email sign-in                 |
 | `createSession(userId, secret?, overrides?)` | Returns a session secret, e.g. with `$createdAt` or `factors` |
-| `createJwt(userId)` / `createToken(userId)`  | Returns a JWT, or a one-time token secret                     |
+| `createJwt(userId)`                          | Returns a JWT                                                 |
+| `createToken(userId, secret?)`               | Returns a one-time token secret                               |
 | `addMembership(userId, teamId, roles?)`      | Adds a team membership                                        |
 | `addRow(db, table, data, permissions?)`      | Seeds a row; `rows(db, table)` reads them back                |
 | `fail({ method?, path, status, type? })`     | Makes the next matching call fail                             |
@@ -1911,8 +1930,6 @@ For custom guards, adapters and providers:
 - `node-appwrite` ships separate CommonJS and ESM builds. This package constructs the service classes
   you pass it and checks errors by shape rather than with `instanceof`, so it works with either
   build. Uploads use the `InputFile` class from the same build as your `Storage`.
-- The Node SDK sends the project ID only with `ping()`. On every other request Appwrite finds the
-  project from the API key, session or JWT.
 
 ## License
 

@@ -10,6 +10,9 @@ All notable changes to this package. The format follows
 
 - `AppwriteSessionService`: server-side sign-in with email and password, one-time tokens and
   OAuth2, and sign-out, with hardened session cookies (`cookie` option).
+- Failed sign-ins are limited per IP address and account (`signInLimit` option), and guesses at
+  one-time codes also per user across IP addresses. Attempts sent in parallel can't get past the
+  limit.
 - `@AppwriteSession(Service)` builds an SDK service that acts as the signed-in user.
 - `paginate()` and `listAll()` for cursor pagination of any list method.
 - The auth guard and its decorators work in GraphQL resolvers and WebSocket gateways.
@@ -39,6 +42,7 @@ All notable changes to this package. The format follows
 - `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the
   current session.
+- `FakeAppwrite.createToken()` takes the secret to issue.
 - Cross-origin protection for cookie sessions (`csrf` option), and `sessionCookieName: false`.
 - Startup warnings for plain `http` endpoints on public hosts, and for `selfSigned` in production.
 - `exposeError` option for the health check.

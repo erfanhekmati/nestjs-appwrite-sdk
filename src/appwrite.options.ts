@@ -51,7 +51,8 @@ export interface AppwriteModuleOptions {
   cookie?: AppwriteCookieOptions;
   /**
    * Failed sign-ins allowed per IP and account. Appwrite does not rate-limit
-   * API-key requests, so server-side sign-in has to. Defaults to 10 per 15 minutes.
+   * password sign-ins made with an API key, so server-side sign-in has to.
+   * Defaults to 10 per 15 minutes.
    */
   signInLimit?: SignInLimitOptions | false;
   /**

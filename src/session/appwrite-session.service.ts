@@ -10,12 +10,20 @@ import {
   readCookie,
   readHeader,
 } from '../client/request-credentials.js';
-import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
+import {
+  APPWRITE_SERVER_SETUP_ERROR_TYPES,
+  isAppwriteException,
+} from '../errors/appwrite-exception.utils.js';
 import { AttemptLimiter } from './attempt-limiter.js';
 import { type ResponseLike, appendSetCookie, serializeCookie } from './cookies.js';
 
 /** Upper bound on the time between OAuth2 redirect and callback. */
 const OAUTH_STATE_TTL_SECONDS = 600;
+/**
+ * Appwrite's magic URL and OAuth2 secrets are 64 letters and digits. Anything
+ * else, such as a 6-digit code, is treated as short enough to guess.
+ */
+const UNGUESSABLE_SECRET = /^[A-Za-z0-9]{32,}$/;
 
 export interface PasswordSignIn {
   email: string;
@@ -210,42 +218,50 @@ export class AppwriteSessionService {
     if (!token.userId || !token.secret) {
       throw new BadRequestException('A token sign-in needs userId and secret.');
     }
-    const session = await this.limited(request, token.userId, () =>
-      new Account(this.clients.createAdminClient(request)).createSession({
-        userId: token.userId,
-        secret: token.secret,
-      }),
+    const session = await this.limited(
+      request,
+      String(token.userId),
+      () =>
+        new Account(this.clients.createAdminClient(request)).createSession({
+          userId: token.userId,
+          secret: token.secret,
+        }),
+      // Across addresses too, so changing address buys no more guesses at a code.
+      // The OAuth2 callback comes through here, since it takes codes as well.
+      { perAccount: !UNGUESSABLE_SECRET.test(String(token.secret)) },
     );
     return this.finishSignIn(request, session, response);
   }
 
-  /** Applies `signInLimit`; only rejected credentials (400/401) count as failures. */
+  /**
+   * Applies `signInLimit`. Every attempt is counted before Appwrite is asked, and
+   * stays counted only when the credentials are rejected.
+   */
   private async limited(
     request: RequestLike,
     account: string,
     signIn: () => Promise<Models.Session>,
+    options?: { perAccount?: boolean },
   ): Promise<Models.Session> {
-    const ip = request.ip || 'unknown';
-    const wait = this.limiter.retryAfter(ip, account);
-    if (wait > 0) {
+    const attempt = this.limiter.reserve(request.ip || 'unknown', account, options);
+    if (!attempt.allowed) {
+      const { retryAfter } = attempt;
       throw new HttpException(
         {
           statusCode: HttpStatus.TOO_MANY_REQUESTS,
           error: 'Too Many Requests',
-          message: `Too many failed sign-in attempts. Try again in ${Math.ceil(wait / 60)} minute(s).`,
-          retryAfter: wait,
+          message: `Too many failed sign-in attempts. Try again in ${Math.ceil(retryAfter / 60)} minute(s).`,
+          retryAfter,
         },
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
     try {
       const session = await signIn();
-      this.limiter.succeed(ip, account);
+      attempt.succeed();
       return session;
     } catch (error) {
-      if (isAppwriteException(error) && (error.code === 400 || error.code === 401)) {
-        this.limiter.fail(ip, account);
-      }
+      if (!isRejectedCredentials(error)) attempt.refund();
       throw error;
     }
   }
@@ -307,6 +323,17 @@ export class AppwriteSessionService {
       );
     }
   }
+}
+
+/** A 400 or 401 about what the caller sent, not about the server's API key or setup. */
+function isRejectedCredentials(error: unknown): boolean {
+  return (
+    isAppwriteException(error) &&
+    (error.code === 400 || error.code === 401) &&
+    !APPWRITE_SERVER_SETUP_ERROR_TYPES.has(error.type) &&
+    // Appwrite's answer to an API key it doesn't know.
+    error.type !== 'user_unauthorized'
+  );
 }
 
 function withQuery(url: string, key: string, value: string): string {

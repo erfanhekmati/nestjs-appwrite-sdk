@@ -167,9 +167,8 @@ export class FakeAppwrite {
   }
 
   /** A single-use secret for `account.createSession()`, as a magic URL or OTP would issue. */
-  createToken(userId: string): string {
+  createToken(userId: string, secret = `token-${id()}`): string {
     this.requireUser(userId);
-    const secret = `token-${id()}`;
     this.tokens.set(secret, userId);
     return secret;
   }

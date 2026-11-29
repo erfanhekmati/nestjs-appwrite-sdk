@@ -1,0 +1,215 @@
+# Plan: `@AuthFlow()` and account flows
+
+Status: phase 0 implemented; phases 1 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Appwrite server source for 2.7.0 to 2.7.4.
+
+## Goal
+
+Controllers sign users in and out, sign them up, verify emails, recover passwords and use passkeys
+without `@Req()` or `@Res()`, and with the security work done inside the package.
+
+```ts
+import { AuthFlow, type AppwriteAuthFlow, Public } from 'nestjs-appwrite-sdk';
+
+@Public()
+@Post('sign-in')
+signIn(@AuthFlow() flow: AppwriteAuthFlow, @Body() body: SignInDto) {
+  return flow.signInWithPassword(body);
+}
+```
+
+`AppwriteSessionService` keeps every current method and signature.
+
+## What was checked
+
+| Question                                                   | Finding                                                                                                                                                     | Effect on the plan                                                                                                |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Does a custom decorator keep Nest's response handling?     | Yes. A prototype kept interceptors working and set the cookie.                                                                                              | `@AuthFlow()` is a parameter decorator with a pipe, like `@AppwriteAdmin()`.                                      |
+| Does `@Redirect()` work with a returned URL and a cookie?  | Yes: `302`, `Location` and `Set-Cookie` all sent.                                                                                                           | OAuth recipes drop `@Res()`.                                                                                      |
+| Do global pipes see the parameter?                         | Yes. A class type reaches them as its metatype; an interface reaches them as `Object`.                                                                      | `AppwriteAuthFlow` is an **interface**, so a validation pipe has no class to transform it into.                   |
+| Can parallel requests beat `signInLimit`?                  | **Yes.** 200 parallel wrong passwords: 97 reached Appwrite, limit 10.                                                                                       | Fixed first (phase 0).                                                                                            |
+| Are the SDK methods in 32.3.0, our minimum?                | Yes.                                                                                                                                                        | Peer range unchanged.                                                                                             |
+| Does Appwrite rate-limit code checks made with an API key? | No in 2.7.0 and 2.7.1. Yes from 2.7.2 for token sign-in, verification and recovery completion (10 per user). Password sign-in and sending mail stay exempt. | Completion calls send **no** key, so Appwrite's per-user limit applies on every 2.7 version. Local limits remain. |
+| Does recovery reveal unknown emails?                       | Not by an error. It returns a random user ID for unknown emails and the real one otherwise, so returning the ID would reveal them.                          | Methods return nothing.                                                                                           |
+| Does a reset end other sessions?                           | Yes by default (`invalidateSessions`).                                                                                                                      | No extra call, no `users.write` scope. Only our cache needs clearing.                                             |
+| Do passkeys need the browser's `Origin`?                   | Only for `localhost` development. Otherwise the project's relying party ID decides. The SDK does forward an `Origin` header.                                | Forward it only when its host is `localhost`.                                                                     |
+
+Not checked against a running Appwrite: everything in the last five rows comes from reading its
+source. Phase 6 covers that.
+
+## Public API
+
+```ts
+interface FlowOptions {
+  /** `false` sets no cookie and returns the full session, secret included. Default `true`. */
+  cookie?: boolean;
+}
+
+interface AppwriteAuthFlow {
+  // Existing behavior, bound to the request
+  signInWithPassword(body: PasswordSignIn, options?: FlowOptions): Promise<Models.Session>;
+  signInWithToken(body: TokenSignIn, options?: FlowOptions): Promise<Models.Session>;
+  createOAuthUrl(start: OAuthStart): Promise<string>;
+  completeOAuth(): Promise<Models.Session>;
+  signOut(): Promise<void>;
+
+  // New
+  signUp(body: SignUp, options?: FlowOptions): Promise<Models.Session>;
+  signInAsGuest(options?: FlowOptions): Promise<Models.Session>;
+  sendEmailVerification(start: { url: string }): Promise<void>;
+  completeEmailVerification(body: { userId: string; secret: string }): Promise<void>;
+  sendRecoveryLink(start: { email: string; url: string }): Promise<void>;
+  completeRecovery(body: { userId: string; secret: string; password: string }): Promise<void>;
+  sendRecoveryCode(email: string): Promise<void>;
+  completeRecoveryWithCode(body: { email: string; code: string; password: string }): Promise<void>;
+  startPasskeySignIn(options?: FlowOptions): Promise<PasskeyStart>;
+  completePasskeySignIn(body: PasskeyFinish, options?: FlowOptions): Promise<Models.Session>;
+}
+```
+
+- `SignUp` is `{ email, password, name? }`, `PasskeyStart` is `{ challengeId, publicKey, expire }`, and
+  `PasskeyFinish` is `{ credential, challengeId? }`. `challengeId` is used only with `cookie: false`.
+- `@AuthFlow('analytics')` uses a named connection.
+- Each new method also exists on `AppwriteSessionService`, taking the request first and the response
+  last. The flow only binds them.
+
+## Rules every method follows
+
+1. **No silent downgrade.** Today, leaving out the response returns the session secret. If the flow
+   is in cookie mode and finds no response (a GraphQL context without `res`), it must throw. It must
+   never fall back to returning the secret.
+2. **Origin first.** Methods called by unsafe HTTP methods check cross-origin before any Appwrite call.
+3. **Pick fields.** Never spread a body into an SDK call. The user ID always comes from `ID.unique()`.
+4. **Same answer.** Recovery responses don't depend on whether the account exists.
+5. **No tokens out.** Methods that send mail return nothing.
+
+## Phases
+
+Each phase is one commit that passes `typecheck`, `lint`, `format:check` and `test`.
+
+### Phase 0: fix what exists
+
+- [x] `src/session/attempt-limiter.ts`: replace check-then-`fail()` with a synchronous
+      `reserve()` that counts the attempt up front and returns a refund function.
+- [x] `limited()` in `appwrite-session.service.ts`: reserve before the call. Refund on success and on
+      errors that say nothing about the credentials (network, 5xx, and
+      `APPWRITE_SERVER_SETUP_ERROR_TYPES`, which count as failures today).
+- [x] `signInWithToken`: also count failures per account across all IP addresses, since a one-time
+      code has only 6 digits. Passwords don't get this, or anyone could lock a user out.
+- [x] README sign-up recipe (line 846): pass `email`, `password` and `name` explicitly.
+      `{ userId: ID.unique(), ...body }` lets the client choose its own user ID.
+- [x] README brute-force section: state the 2.7.2 change. README Notes: node-appwrite 32.5 sends
+      the project ID on the account calls too, not only on `ping()`.
+
+Tests: 200 parallel wrong passwords make exactly 10 calls; a 503 and a bad API key use up no attempts;
+a correct sign-in resets the account's count; changing IP doesn't give more code attempts.
+
+Changed while building:
+
+- The per-account count is applied where all token sign-ins meet, so the OAuth2 callback is covered.
+  With only `signInWithToken` limited, codes could be guessed through the callback.
+- It applies to any secret that isn't 32 or more letters and digits, so magic links and OAuth2 can't
+  be locked out.
+- A correct code takes back only its own attempt from the per-account count; earlier failures stay.
+- `user_unauthorized`, Appwrite's answer to an unknown API key, isn't counted either.
+
+### Phase 1: `@AuthFlow()`
+
+- [ ] `src/auth/request-context.ts`: add `responseFromContext()`. HTTP: the response. GraphQL:
+      `context.res` or `context.reply`. Otherwise `null`.
+- [ ] `src/session/auth-flow.ts`: the interface, the bound implementation and a `bindAuthFlow()` helper.
+- [ ] `src/session/auth-flow.decorator.ts`: the decorator and pipe. It injects
+      `getAppwriteSessionServiceToken(connection)`.
+- [ ] Export from `src/index.ts`. Use in WebSocket and microservice handlers throws a setup error.
+
+Tests: interceptors still run; `@Redirect()` with a cookie; a global pipe sees `Object`; GraphQL with
+and without `res`; a named connection; cookie mode without a response throws and leaks no secret; a
+Fastify app, since CI runs only Express today (adds `@nestjs/platform-fastify` as a dev dependency).
+
+### Phase 2: limits and cache eviction
+
+- [ ] New option `accountLimit: { maxSends, maxSignUps, windowMs } | false`. Defaults: 5 sends per
+      email, 20 sign-ups per IP address, 1 hour. Sends also get an IP limit of 5 times `maxSends`.
+      Validated like `signInLimit`.
+- [ ] These count every attempt, not only failures, and answer `429` with `retryAfter`.
+- [ ] `UserCache.deleteUser(userId)` and `AppwriteAuthService.forgetUser(userId)`, this process only.
+
+Tests: invalid options stop startup; limits are separate per email and per IP address; `forgetUser`
+removes every cached credential of that user and nobody else's.
+
+### Phase 3: email verification and recovery
+
+| Method                                 | Client                    | Notes                                              |
+| -------------------------------------- | ------------------------- | -------------------------------------------------- |
+| `sendEmailVerification`                | the caller's session      | `401` without one                                  |
+| `completeEmailVerification`            | no key                    | then `forgetUser()`                                |
+| `sendRecoveryLink`, `sendRecoveryCode` | admin                     | keyless would share one IP limit across all users  |
+| `completeRecovery`                     | no key                    | then `forgetUser()`                                |
+| `completeRecoveryWithCode`             | admin lookup, then no key | looks up the lower-cased email, needs `users.read` |
+
+- [ ] Swallow `user_not_found` and `user_blocked` when sending.
+- [ ] An unknown email at completion gets the same `401 user_invalid_token` as a wrong code, and
+      counts as a failure.
+- [ ] Codes are limited per account across IP addresses. Errors about the new password, such as
+      `user_password_personal_data`, don't count as failures.
+
+Tests: known and unknown emails give identical status, headers and body; no response contains a secret
+or user ID; completion calls carry no `X-Appwrite-Key`; cross-origin posts get `403` before any
+Appwrite call; with `cacheTtl` on, `@RequireVerifiedEmail()` passes right after verifying.
+
+### Phase 4: sign-up and guests
+
+- [ ] `signUp`: origin check, limit, `account.create`, then password sign-in. A taken email stays
+      `409`. If the second call fails, the account exists and the user can sign in normally.
+- [ ] `signInAsGuest`: origin check, sign-up limit, anonymous session. Replaces the README recipe at
+      line 979, which skips the origin check.
+
+Tests: a `userId` or `labels` field in the body never reaches Appwrite; cross-origin requests create no
+account; the previous cookie session is ended.
+
+### Phase 5: passkey sign-in
+
+- [ ] `startPasskeySignIn`: admin client. Stores the challenge ID in an `HttpOnly` cookie
+      `a_passkey_<projectId>` for 5 minutes, or returns it only when `cookie: false`.
+- [ ] `completePasskeySignIn`: reads and clears that cookie, ignores `body.challengeId` in cookie mode,
+      calls `updatePasskeyToken`, then reuses the token sign-in.
+- [ ] Forward `Origin` on both calls only when its host is `localhost`.
+- [ ] Document registering and deleting passkeys with `@AppwriteSession(Account)`. No new API.
+
+Tests: no cookie means `400`; another browser's challenge is refused; a challenge works once; failures
+count per IP address; a non-localhost `Origin` is not forwarded.
+
+### Phase 6: fake, docs, real server
+
+- [ ] `FakeAppwrite`: the new endpoints, built in the phase that needs them, plus `recoveryCode` and
+      a way to read the links "sent". It mirrors the decoy user ID for unknown emails. Passkeys accept
+      a canned credential; the fake doesn't do WebAuthn.
+- [ ] README: move every recipe to `@AuthFlow()`, keep one section on the service for middleware, list
+      the API key scopes (`sessions.write`, plus `users.read` for recovery codes).
+- [ ] CHANGELOG entries, including the limiter fix as a security fix.
+- [ ] Run each flow once against Appwrite 2.7.0 and 2.7.4 and record the result here. Needs a test
+      project with SMTP, and an API key you enter yourself. **Not done means not released as stable.**
+
+## Known limits
+
+- **Timing:** a known email may take slightly longer than an unknown one. Not hidden.
+- **Sign-up** reveals taken emails, because it signs the user in at once.
+- **Local limits** are per process until the shared store exists. For completions, Appwrite's own
+  per-user limit covers all instances, unless the server has `_APP_OPTIONS_ABUSE=disabled`.
+- **Lockout:** someone can use up a user's code attempts. The user can wait out the window or use the
+  link flow, though Appwrite's own limit applies to that too.
+- **Caches** in other processes keep a user until `auth.cacheTtl` ends.
+- **Unknown API key:** clients still get Appwrite's `401 user_unauthorized`, not `502`. Appwrite
+  uses the same type for denied file access, so mapping it needs its own decision.
+
+## Not in this plan
+
+Shared Redis store, phone verification, magic-link and email-code sending, MFA recovery codes, LDAP
+and ID-token sign-in, and guards for named connections.
+
+## Done when
+
+- No README example for these flows uses `@Req()` or `@Res()`, except the middleware section.
+- All five rules above have tests that fail when the rule is removed.
+- Existing tests pass without edits, apart from tests that assert the old limiter's internals.
+- The real-server results are recorded in this file.
