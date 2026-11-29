@@ -2,9 +2,14 @@ import type { Models } from 'node-appwrite';
 import type { RequestLike } from '../client/request-credentials.js';
 import type {
   AppwriteSessionService,
+  EmailConfirmation,
   OAuthStart,
+  PasswordReset,
+  PasswordResetByCode,
   PasswordSignIn,
+  RecoveryLink,
   TokenSignIn,
+  VerificationLink,
 } from './appwrite-session.service.js';
 import type { ResponseLike } from './cookies.js';
 
@@ -35,6 +40,18 @@ export interface AppwriteAuthFlow {
   completeOAuth(): Promise<Models.Session>;
   /** @see AppwriteSessionService.signOut */
   signOut(options?: FlowOptions): Promise<void>;
+  /** @see AppwriteSessionService.sendEmailVerification */
+  sendEmailVerification(link: VerificationLink): Promise<void>;
+  /** @see AppwriteSessionService.completeEmailVerification */
+  completeEmailVerification(confirmation: EmailConfirmation): Promise<void>;
+  /** @see AppwriteSessionService.sendRecoveryLink */
+  sendRecoveryLink(link: RecoveryLink): Promise<void>;
+  /** @see AppwriteSessionService.completeRecovery */
+  completeRecovery(reset: PasswordReset): Promise<void>;
+  /** @see AppwriteSessionService.sendRecoveryCode */
+  sendRecoveryCode(email: string): Promise<void>;
+  /** @see AppwriteSessionService.completeRecoveryWithCode */
+  completeRecoveryWithCode(reset: PasswordResetByCode): Promise<void>;
 }
 
 /**
@@ -83,5 +100,12 @@ export function bindAuthFlow(
       const withoutCookie = options?.cookie === false || cookiesOff();
       await sessions.signOut(request, withoutCookie ? undefined : cookieResponse());
     },
+    sendEmailVerification: async (link) => sessions.sendEmailVerification(request, link),
+    completeEmailVerification: async (confirmation) =>
+      sessions.completeEmailVerification(request, confirmation),
+    sendRecoveryLink: async (link) => sessions.sendRecoveryLink(request, link),
+    completeRecovery: async (reset) => sessions.completeRecovery(request, reset),
+    sendRecoveryCode: async (email) => sessions.sendRecoveryCode(request, email),
+    completeRecoveryWithCode: async (reset) => sessions.completeRecoveryWithCode(request, reset),
   };
 }

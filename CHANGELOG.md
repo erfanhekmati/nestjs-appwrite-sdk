@@ -15,6 +15,9 @@ All notable changes to this package. The format follows
   limit.
 - `@AuthFlow()` signs users in and out without `@Req()` or `@Res()`, in HTTP routes (Express and
   Fastify) and GraphQL resolvers. `bindAuthFlow()` does the same for middleware and the like.
+- Email verification and password recovery, by link or by code, on `AppwriteSessionService` and
+  `@AuthFlow()`. Recovery doesn't reveal which addresses have accounts, sent messages are limited
+  (`accountLimit` option), and wrong codes are limited by `signInLimit`.
 - `@AppwriteSession(Service)` builds an SDK service that acts as the signed-in user.
 - `paginate()` and `listAll()` for cursor pagination of any list method.
 - The auth guard and its decorators work in GraphQL resolvers and WebSocket gateways.
@@ -46,6 +49,8 @@ All notable changes to this package. The format follows
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the
   current session.
 - `FakeAppwrite.createToken()` takes the secret to issue.
+- `FakeAppwrite` handles email verification, password recovery and listing users, and records the
+  emails in `emails`.
 - Cross-origin protection for cookie sessions (`csrf` option), and `sessionCookieName: false`.
 - Startup warnings for plain `http` endpoints on public hosts, and for `selfSigned` in production.
 - `exposeError` option for the health check.

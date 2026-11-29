@@ -26,6 +26,17 @@ export interface FakeFailure {
   times?: number;
 }
 
+/** An email the fake "sent": what its recipient would have received. */
+export interface FakeEmail {
+  type: 'verification' | 'recovery' | 'recoveryCode';
+  to: string;
+  userId: string;
+  /** The code, or the secret inside the link. */
+  secret: string;
+  /** The link, with `userId` and `secret` in its query. Not set for a code. */
+  url?: string;
+}
+
 export interface FakeAppwriteOptions {
   projectId?: string;
   apiKey?: string;
@@ -83,9 +94,9 @@ const id = () => randomBytes(10).toString('hex');
 
 /**
  * In-memory Appwrite server for integration tests, covering the account
- * (including MFA challenges and anonymous sessions), users, project sessions
- * and TablesDB rows (with transactions and common queries). Unsupported queries
- * fail with 400 and unknown routes with 404.
+ * (including MFA challenges, anonymous sessions, email verification and password
+ * recovery), users, project sessions and TablesDB rows (with transactions and
+ * common queries). Unsupported queries fail with 400 and unknown routes with 404.
  *
  * A user with `mfa: true` needs two factors: until a session has them, it can
  * only answer a challenge, list factors or be deleted.
@@ -96,6 +107,10 @@ export class FakeAppwrite {
   readonly requests: RecordedRequest[] = [];
   /** The one-time password that completes any MFA challenge. */
   readonly mfaCode = '123456';
+  /** The code in every password recovery email that carries one. */
+  readonly recoveryCode = '654321';
+  /** In the order they were sent. */
+  readonly emails: FakeEmail[] = [];
 
   private readonly users = new Map<string, StoredUser>();
   /** Keyed by session secret or JWT. */
@@ -104,6 +119,8 @@ export class FakeAppwrite {
   private readonly challenges = new Map<string, string>();
   /** One-time token secret to user ID. */
   private readonly tokens = new Map<string, string>();
+  /** The secret that was emailed last, by email type and user ID. */
+  private readonly emailed = new Map<string, string>();
   private readonly memberships = new Map<string, Models.Membership[]>();
   private readonly tables = new Map<string, Map<string, Models.Row>>();
   private readonly transactions = new Map<string, StoredTransaction>();
@@ -221,6 +238,8 @@ export class FakeAppwrite {
     this.credentials.clear();
     this.challenges.clear();
     this.tokens.clear();
+    this.emails.length = 0;
+    this.emailed.clear();
     this.memberships.clear();
     this.tables.clear();
     this.transactions.clear();
@@ -355,7 +374,7 @@ export class FakeAppwrite {
       return ok({ total: list.length, memberships: applyQueries(list, parseQueries(url)) });
     }
     if (path === '/account/sessions/email' && method === 'POST') {
-      const stored = [...this.users.values()].find((u) => u.user.email === body.email);
+      const stored = this.findByEmail(String(body.email));
       if (!stored || stored.password === undefined || stored.password !== body.password) {
         throw new FakeError(401, 'user_invalid_credentials', 'Invalid credentials.');
       }
@@ -417,6 +436,49 @@ export class FakeAppwrite {
       session.mfaUpdatedAt = now();
       return ok(session);
     }
+    const recovery = /^\/account\/recovery(\/otp)?$/.exec(path);
+    if (recovery) {
+      const type = recovery[1] ? 'recoveryCode' : 'recovery';
+      if (method === 'POST') {
+        const email = String(body.email).toLowerCase();
+        const found = this.findByEmail(email)?.user;
+        // Like Appwrite 2.7, an unknown or blocked address is answered too, with a made-up user ID.
+        const recipient = found?.status ? found : undefined;
+        return ok(this.sendEmail(type, recipient, isAdmin, body.url), 201);
+      }
+      if (method === 'PUT') {
+        // Appwrite checks the parameters before it looks for the user.
+        const password = String(body.password);
+        if (password.length < 8 || password.length > 256) {
+          throw new FakeError(
+            400,
+            'general_argument_invalid',
+            'Invalid `password` param: Password must be between 8 and 256 characters long.',
+          );
+        }
+        const target = this.requireUserOr404(String(body.userId));
+        const token = this.redeem(type, target.$id, body.secret);
+        this.users.get(target.$id)!.password = password;
+        target.emailVerification = true;
+        for (const [key, stored] of this.credentials) {
+          if (stored.session.userId === target.$id) this.credentials.delete(key);
+        }
+        return ok(token);
+      }
+    }
+    if (path === '/account/verifications/email' && method === 'POST') {
+      if (!user) throw guest();
+      if (user.emailVerification) {
+        throw new FakeError(409, 'user_email_already_verified', 'User email is already verified');
+      }
+      return ok(this.sendEmail('verification', user, isAdmin, body.url), 201);
+    }
+    if (path === '/account/verifications/email' && method === 'PUT') {
+      const target = this.requireUserOr404(String(body.userId));
+      const token = this.redeem('verification', target.$id, body.secret);
+      target.emailVerification = true;
+      return ok(token);
+    }
     const oauth = /^\/account\/tokens\/oauth2\/([^/]+)$/.exec(path);
     if (oauth && method === 'GET') {
       const location = new URL(`https://oauth.fake/${oauth[1]}`);
@@ -431,6 +493,12 @@ export class FakeAppwrite {
     }
 
     // Users and project
+    if (path === '/users' && method === 'GET') {
+      needsKey();
+      const all = [...this.users.values()].map((stored) => stored.user);
+      const users = applyQueries(all, parseQueries(url));
+      return ok({ total: users.length, users });
+    }
     const jwt = /^\/users\/([^/]+)\/jwts$/.exec(path);
     if (jwt && method === 'POST') {
       needsKey();
@@ -625,6 +693,42 @@ export class FakeAppwrite {
     return stored.user;
   }
 
+  private findByEmail(email: string): StoredUser | undefined {
+    return [...this.users.values()].find((stored) => stored.user.email === email);
+  }
+
+  /** Records the email, unless there is nobody to send it to. */
+  private sendEmail(
+    type: FakeEmail['type'],
+    recipient: Models.User | undefined,
+    isAdmin: boolean,
+    url: unknown,
+  ): Models.Token {
+    const userId = recipient?.$id ?? id();
+    const secret = type === 'recoveryCode' ? this.recoveryCode : `${id()}${id()}`;
+    if (recipient) {
+      this.emailed.set(`${type}:${userId}`, secret);
+      let link: URL | undefined;
+      if (type !== 'recoveryCode') {
+        link = new URL(String(url));
+        link.searchParams.set('userId', userId);
+        link.searchParams.set('secret', secret);
+      }
+      this.emails.push({ type, to: recipient.email, userId, secret, url: link?.toString() });
+    }
+    // The worst case: a key that is allowed to read the secret back.
+    return emailToken(userId, isAdmin ? secret : '');
+  }
+
+  /** Uses up an emailed secret. */
+  private redeem(type: FakeEmail['type'], userId: string, secret: unknown): Models.Token {
+    if (this.emailed.get(`${type}:${userId}`) !== secret) {
+      throw new FakeError(401, 'user_invalid_token', 'Invalid token passed in the request.');
+    }
+    this.emailed.delete(`${type}:${userId}`);
+    return emailToken(userId, '');
+  }
+
   private storeSession(
     secret: string,
     userId: string,
@@ -652,6 +756,11 @@ export class FakeAppwrite {
 
 class Redirect {
   constructor(readonly location: string) {}
+}
+
+function emailToken(userId: string, secret: string): Models.Token {
+  const expire = new Date(Date.now() + 3600 * 1000).toISOString();
+  return { $id: id(), $createdAt: now(), userId, secret, expire, phrase: '' };
 }
 
 function rowNotFound(): FakeError {

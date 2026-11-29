@@ -1,6 +1,13 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { Account, type Models, type OAuthProvider } from 'node-appwrite';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { BadRequestException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import {
+  Account,
+  AppwriteException,
+  type Models,
+  type OAuthProvider,
+  Query,
+  Users,
+} from 'node-appwrite';
 import type { AppwriteAuthService } from '../auth/appwrite-auth.service.js';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 import { isCrossOriginRequest } from '../client/cross-origin.js';
@@ -14,7 +21,8 @@ import {
   APPWRITE_SERVER_SETUP_ERROR_TYPES,
   isAppwriteException,
 } from '../errors/appwrite-exception.utils.js';
-import { AttemptLimiter } from './attempt-limiter.js';
+import { AccountLimiter } from './account-limiter.js';
+import { AttemptLimiter, type Reservation } from './attempt-limiter.js';
 import { type ResponseLike, appendSetCookie, serializeCookie } from './cookies.js';
 import { tooManyRequests } from './fixed-windows.js';
 
@@ -25,6 +33,10 @@ const OAUTH_STATE_TTL_SECONDS = 600;
  * else, such as a 6-digit code, is treated as short enough to guess.
  */
 const UNGUESSABLE_SECRET = /^[A-Za-z0-9]{32,}$/;
+/** Appwrite errors that would tell whether an address has an account. */
+const REVEALS_ACCOUNT = new Set(['user_not_found', 'user_blocked']);
+/** Appwrite's answers to a wrong code: the second only ever for an unknown address. */
+const WRONG_CODE = new Set(['user_invalid_token', 'user_not_found']);
 
 export interface PasswordSignIn {
   email: string;
@@ -37,6 +49,37 @@ export interface TokenSignIn {
   /** From the magic URL, OTP or OAuth2 callback. */
   userId: string;
   secret: string;
+}
+
+export interface VerificationLink {
+  /**
+   * Absolute URL of your page that completes the request. Its host must be a
+   * platform of the project. Set it in your code, not from the request.
+   */
+  url: string;
+}
+
+export interface EmailConfirmation {
+  /** Both from the query of the emailed link. */
+  userId: string;
+  secret: string;
+}
+
+export interface RecoveryLink extends VerificationLink {
+  email: string;
+}
+
+export interface PasswordReset extends EmailConfirmation {
+  /** The new password. */
+  password: string;
+}
+
+export interface PasswordResetByCode {
+  email: string;
+  /** The code from the email. */
+  code: string;
+  /** The new password. */
+  password: string;
 }
 
 export interface OAuthStart {
@@ -54,7 +97,8 @@ export interface OAuthStart {
 /**
  * Server-side sign-in following Appwrite's SSR model: sessions are created with
  * the API key (`sessions.write` scope) and the secret lives in an `HttpOnly`
- * cookie.
+ * cookie. Also email verification and password recovery, within `accountLimit`
+ * and `signInLimit`.
  *
  * When a response is passed, the cookie is set and the returned session has its
  * secret and provider tokens blanked, so it is safe to return from a route.
@@ -63,12 +107,17 @@ export interface OAuthStart {
  */
 export class AppwriteSessionService {
   private readonly limiter: AttemptLimiter;
+  /** Apart from sign-in, so failed passwords don't block the reset that follows them. */
+  private readonly codeLimiter: AttemptLimiter;
+  private readonly accountLimiter: AccountLimiter;
 
   constructor(
     readonly clients: AppwriteClientFactory,
     private readonly auth: AppwriteAuthService,
   ) {
     this.limiter = new AttemptLimiter(clients.options.signInLimit);
+    this.codeLimiter = new AttemptLimiter(clients.options.signInLimit);
+    this.accountLimiter = new AccountLimiter(clients.options.accountLimit);
   }
 
   /** Holds the OAuth2 `state` between redirect and callback. */
@@ -194,6 +243,132 @@ export class AppwriteSessionService {
     }
   }
 
+  /**
+   * Emails the signed-in user a link that verifies their address.
+   *
+   * @throws UnauthorizedException without valid credentials
+   * @throws HttpException 429 once `accountLimit` is reached
+   */
+  async sendEmailVerification(request: RequestLike, link: VerificationLink): Promise<void> {
+    // Refuses a cross-origin request that carries the session cookie.
+    const signedIn = await this.auth.authenticate(request);
+    if (!signedIn) throw new UnauthorizedException('Sign in to continue');
+    const { user, client } = signedIn;
+    this.accountLimiter.countSend(ipOf(request), user.email || user.$id);
+    await new Account(client).createEmailVerification({ url: link.url });
+  }
+
+  /**
+   * Verifies the address with the values from the emailed link, then drops the
+   * user from the cache. Needs no session.
+   *
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
+   * @throws AppwriteException 401 `user_invalid_token`
+   */
+  async completeEmailVerification(
+    request: RequestLike,
+    confirmation: EmailConfirmation,
+  ): Promise<void> {
+    this.assertSameOrigin(request);
+    const { userId, secret } = requireText(
+      confirmation,
+      ['userId', 'secret'],
+      'An email verification',
+    );
+    // Without the API key, so Appwrite's own limit on attempts applies.
+    await new Account(this.clients.createClient()).updateEmailVerification({ userId, secret });
+    this.auth.forgetUser(userId);
+  }
+
+  /**
+   * Emails a link that resets the password. It returns the same for an address
+   * without an account, and never returns the token.
+   *
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
+   * @throws HttpException 429 once `accountLimit` is reached
+   */
+  async sendRecoveryLink(request: RequestLike, link: RecoveryLink): Promise<void> {
+    this.assertSameOrigin(request);
+    const { email, url } = requireText(link, ['email', 'url'], 'A recovery link');
+    await this.sendRecovery(request, email, (account, address) =>
+      account.createRecovery({ email: address, url }),
+    );
+  }
+
+  /**
+   * Sets a new password with the values from the emailed link. Appwrite ends the
+   * user's sessions, unless the project turns that off.
+   *
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
+   * @throws AppwriteException such as 401 `user_invalid_token`
+   */
+  async completeRecovery(request: RequestLike, reset: PasswordReset): Promise<void> {
+    this.assertSameOrigin(request);
+    const { userId, secret, password } = requireText(
+      reset,
+      ['userId', 'secret', 'password'],
+      'A password reset',
+    );
+    await new Account(this.clients.createClient()).updateRecovery({ userId, secret, password });
+    this.auth.forgetUser(userId);
+  }
+
+  /**
+   * `sendRecoveryLink()` with a code to type in, for apps without a reset page.
+   *
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
+   * @throws HttpException 429 once `accountLimit` is reached
+   */
+  async sendRecoveryCode(request: RequestLike, email: string): Promise<void> {
+    this.assertSameOrigin(request);
+    const given = requireText({ email }, ['email'], 'A password reset');
+    await this.sendRecovery(request, given.email, (account, address) =>
+      account.createRecoveryOTP({ email: address }),
+    );
+  }
+
+  /**
+   * Sets a new password with an emailed code. Needs the `users.read` scope, to
+   * find the user by email. Wrong codes are limited by `signInLimit`, per user
+   * across all IP addresses.
+   *
+   * @throws ForbiddenException on a cross-origin request with an unsafe method
+   * @throws HttpException 429 once `signInLimit` is reached
+   * @throws AppwriteException 401 `user_invalid_token`, also for an unknown address
+   */
+  async completeRecoveryWithCode(request: RequestLike, reset: PasswordResetByCode): Promise<void> {
+    this.assertSameOrigin(request);
+    const { email, code, password } = requireText(
+      reset,
+      ['email', 'code', 'password'],
+      'A password reset',
+    );
+    const address = normalizeEmail(email);
+    const attempt = this.codeLimiter.reserve(ipOf(request), address, { perAccount: true });
+    const complete = async () => {
+      const userId = (await this.findUserId(address)) ?? this.standInUserId(address);
+      await new Account(this.clients.createClient()).updateRecoveryOTP({
+        userId,
+        secret: code,
+        password,
+      });
+      return userId;
+    };
+    try {
+      const userId = await this.counted(
+        attempt,
+        'failed password reset attempts',
+        complete,
+        isWrongCode,
+      );
+      this.auth.forgetUser(userId);
+    } catch (error) {
+      // One answer for both, so an unknown address looks like a wrong code.
+      if (isAppwriteException(error) && WRONG_CODE.has(error.type)) throw wrongCode();
+      throw error;
+    }
+  }
+
   /** @throws Error when the session has no secret (created without an API key). */
   setSessionCookie(response: ResponseLike, session: Models.Session): void {
     if (!session.secret) {
@@ -237,28 +412,69 @@ export class AppwriteSessionService {
     return this.finishSignIn(request, session, response);
   }
 
-  /**
-   * Applies `signInLimit`. Every attempt is counted before Appwrite is asked, and
-   * stays counted only when the credentials are rejected.
-   */
-  private async limited(
+  /** Applies `signInLimit`. */
+  private limited(
     request: RequestLike,
     account: string,
     signIn: () => Promise<Models.Session>,
     options?: { perAccount?: boolean },
   ): Promise<Models.Session> {
-    const attempt = this.limiter.reserve(request.ip || 'unknown', account, options);
-    if (!attempt.allowed) {
-      throw tooManyRequests('failed sign-in attempts', attempt.retryAfter);
-    }
+    const attempt = this.limiter.reserve(ipOf(request), account, options);
+    return this.counted(attempt, 'failed sign-in attempts', signIn, isRejectedCredentials);
+  }
+
+  /**
+   * Runs an attempt that was counted before Appwrite is asked. It stays counted
+   * only when `rejected` says the guess was wrong.
+   */
+  private async counted<Result>(
+    attempt: Reservation,
+    what: string,
+    run: () => Promise<Result>,
+    rejected: (error: unknown) => boolean,
+  ): Promise<Result> {
+    if (!attempt.allowed) throw tooManyRequests(what, attempt.retryAfter);
     try {
-      const session = await signIn();
+      const result = await run();
       attempt.succeed();
-      return session;
+      return result;
     } catch (error) {
-      if (!isRejectedCredentials(error)) attempt.refund();
+      if (!rejected(error)) attempt.refund();
       throw error;
     }
+  }
+
+  /** Counts the message first, and keeps quiet about whether the address has an account. */
+  private async sendRecovery(
+    request: RequestLike,
+    email: string,
+    send: (account: Account, address: string) => Promise<unknown>,
+  ): Promise<void> {
+    const address = normalizeEmail(email);
+    this.accountLimiter.countSend(ipOf(request), address);
+    try {
+      await send(new Account(this.clients.createAdminClient(request)), address);
+    } catch (error) {
+      if (!(isAppwriteException(error) && REVEALS_ACCOUNT.has(error.type))) throw error;
+    }
+  }
+
+  private async findUserId(email: string): Promise<string | undefined> {
+    const { users } = await new Users(this.clients.createAdminClient()).list({
+      queries: [Query.equal('email', [email])],
+      total: false,
+    });
+    return users[0]?.$id;
+  }
+
+  /**
+   * An ID for an address without an account, so that Appwrite checks the password,
+   * applies its rate limit and answers as it would for a user. It is derived with
+   * the API key, so nobody can create that user in advance.
+   */
+  private standInUserId(email: string): string {
+    const digest = createHmac('sha256', this.clients.options.apiKey ?? '').update(email);
+    return `r${digest.digest('hex').slice(0, 32)}`;
   }
 
   private async finishSignIn(
@@ -316,7 +532,7 @@ export class AppwriteSessionService {
     const { csrf } = this.clients.options;
     if (csrf.enabled && isCrossOriginRequest(request, csrf.trustedOrigins)) {
       throw new ForbiddenException(
-        'Cross-origin sign-in request was rejected. Add the origin to the "csrf.trustedOrigins" option if it is your own frontend.',
+        'Cross-origin sign-in or account request was rejected. Add the origin to the "csrf.trustedOrigins" option if it is your own frontend.',
       );
     }
   }
@@ -331,6 +547,58 @@ function isRejectedCredentials(error: unknown): boolean {
     // Appwrite's answer to an API key it doesn't know.
     error.type !== 'user_unauthorized'
   );
+}
+
+/**
+ * Whether a guess at a recovery code counts. Not when Appwrite refuses the new
+ * password, which it does before it looks at the code, or once the code is right.
+ */
+function isWrongCode(error: unknown): boolean {
+  if (!isAppwriteException(error)) return false;
+  // The stand-in for an unknown address counts like any wrong code.
+  if (error.type === 'user_not_found') return true;
+  return (
+    isRejectedCredentials(error) &&
+    error.type !== 'general_argument_invalid' &&
+    !error.type.startsWith('user_password_')
+  );
+}
+
+/** Appwrite's error for a wrong code. */
+function wrongCode(): AppwriteException {
+  return new AppwriteException('Invalid token passed in the request.', 401, 'user_invalid_token');
+}
+
+/**
+ * Reads the named fields of a request body, whose TypeScript type nothing checks
+ * while the app runs. The rest of the body goes no further.
+ *
+ * @throws BadRequestException unless each is a string that isn't blank
+ */
+function requireText<Field extends string>(
+  body: object,
+  fields: Field[],
+  what: string,
+): Record<Field, string> {
+  const source = (body ?? {}) as Partial<Record<Field, unknown>>;
+  const values = {} as Record<Field, string>;
+  for (const field of fields) {
+    const value = source[field];
+    if (typeof value !== 'string' || !value.trim()) {
+      const names = fields.join(', ').replace(/, ([^,]+)$/, ' and $1');
+      throw new BadRequestException(`${what} needs ${names}.`);
+    }
+    values[field] = value;
+  }
+  return values;
+}
+
+function ipOf(request: RequestLike): string {
+  return request.ip || 'unknown';
+}
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
 }
 
 function withQuery(url: string, key: string, value: string): string {

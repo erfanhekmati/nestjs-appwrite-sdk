@@ -6,6 +6,7 @@ export {
 export { createMockMembership, createMockSession, createMockUser } from './mocks.js';
 export {
   FakeAppwrite,
+  type FakeEmail,
   type FakeAppwriteOptions,
   type FakeFailure,
   type RecordedRequest,

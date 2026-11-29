@@ -1,6 +1,6 @@
 # Plan: `@AuthFlow()` and account flows
 
-Status: phases 0 to 2 implemented; phases 3 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
+Status: phases 0 to 3 implemented; phases 4 to 6 not started. Based on commit `2bd6eff`, node-appwrite 32.5.0, and the
 Appwrite server source for 2.7.0 to 2.7.4.
 
 ## Goal
@@ -165,15 +165,26 @@ Changed while building:
 | `completeRecovery`                     | no key                    | then `forgetUser()`                                |
 | `completeRecoveryWithCode`             | admin lookup, then no key | looks up the lower-cased email, needs `users.read` |
 
-- [ ] Swallow `user_not_found` and `user_blocked` when sending.
-- [ ] An unknown email at completion gets the same `401 user_invalid_token` as a wrong code, and
+- [x] Swallow `user_not_found` and `user_blocked` when sending.
+- [x] An unknown email at completion gets the same `401 user_invalid_token` as a wrong code, and
       counts as a failure.
-- [ ] Codes are limited per account across IP addresses. Errors about the new password, such as
+- [x] Codes are limited per account across IP addresses. Errors about the new password, such as
       `user_password_personal_data`, don't count as failures.
 
 Tests: known and unknown emails give identical status, headers and body; no response contains a secret
 or user ID; completion calls carry no `X-Appwrite-Key`; cross-origin posts get `403` before any
 Appwrite call; with `cacheTtl` on, `@RequireVerifiedEmail()` passes right after verifying.
+
+Changed while building:
+
+- An unknown address is not answered locally. `completeRecoveryWithCode` sends Appwrite a made-up
+  user ID, derived from the address with the API key, and maps `user_not_found` and
+  `user_invalid_token` to one error. Appwrite checks the new password and applies its rate limit
+  before it looks for the user, so a local `401` would have told accounts apart.
+- Wrong codes use `signInLimit` with a count of their own, so failed passwords don't block a reset.
+- All fields from a request body must be non-blank strings, or the answer is `400`.
+- `sendEmailVerification` verifies the caller through `AppwriteAuthService.authenticate()`.
+- The two README recipes for these flows still call the SDK directly, until phase 6.
 
 ### Phase 4: sign-up and guests
 
@@ -210,7 +221,8 @@ count per IP address; a non-localhost `Origin` is not forwarded.
 
 ## Known limits
 
-- **Timing:** a known email may take slightly longer than an unknown one. Not hidden.
+- **Timing:** sending to a known email may take slightly longer than to an unknown one. Not hidden.
+  Completing with a code makes the same calls for both.
 - **Sign-up** reveals taken emails, because it signs the user in at once.
 - **Local limits** are per process until the shared store exists. For completions, Appwrite's own
   per-user limit covers all instances, unless the server has `_APP_OPTIONS_ABUSE=disabled`.

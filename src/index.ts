@@ -69,9 +69,14 @@ export {
 
 export {
   AppwriteSessionService,
+  type EmailConfirmation,
   type OAuthStart,
+  type PasswordReset,
+  type PasswordResetByCode,
   type PasswordSignIn,
+  type RecoveryLink,
   type TokenSignIn,
+  type VerificationLink,
 } from './session/appwrite-session.service.js';
 export { type AppwriteAuthFlow, type FlowOptions, bindAuthFlow } from './session/auth-flow.js';
 export { AuthFlow } from './session/auth-flow.decorator.js';

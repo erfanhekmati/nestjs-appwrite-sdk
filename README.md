@@ -105,7 +105,7 @@ In your [Appwrite console](https://cloud.appwrite.io):
 
 1. Create a project and copy its **endpoint** and **project ID**.
 2. Create an **API key** with the `sessions.write` scope, plus the scopes of any admin calls you
-   make.
+   make. Resetting passwords with an emailed code also needs `users.read`.
 3. Create a database `main` with a table `notes` that has a `title` (string) and a `done` (boolean)
    column. Turn **row security** on and let the `users` role create rows. Or
    [create them from code](#creating-tables).
@@ -365,6 +365,7 @@ export const appwrite = AppwriteModule.forRootAsync({ useClass: AppwriteConfigSe
 | `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off. |
 | `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.         |
 | `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.      |
+| `accountLimit`        | 5 per hour              | `{ maxSends, windowMs }`: emails per recipient, 5x that per IP address. `false` turns it off.          |
 | `trustProxy`          | `false`                 | Forward `req.ip` to Appwrite. Turn it on only when your HTTP adapter trusts its proxy.                 |
 
 **Behaviour**
@@ -798,6 +799,7 @@ How the counting works:
 - A correct sign-in clears the failures of that account at that address.
 - The per-user count means that someone who knows a user ID can block that user's code sign-ins until
   the window ends. Passwords, magic links and OAuth2 aren't affected.
+- Wrong password reset codes have the same limits, counted apart from sign-ins.
 - From version 2.7.2, Appwrite also limits some code checks itself, token sign-in among them, even
   with an API key. Earlier versions don't.
 - The limit uses `req.ip`. Behind a proxy, tell your adapter to trust it (Express `trust proxy`,
@@ -1827,6 +1829,7 @@ it('knows the caller', async () => {
 | `createSession(userId, secret?, overrides?)` | Returns a session secret, e.g. with `$createdAt` or `factors` |
 | `createJwt(userId)`                          | Returns a JWT                                                 |
 | `createToken(userId, secret?)`               | Returns a one-time token secret                               |
+| `emails` / `recoveryCode`                    | The verification and recovery emails "sent", and their code   |
 | `addMembership(userId, teamId, roles?)`      | Adds a team membership                                        |
 | `addRow(db, table, data, permissions?)`      | Seeds a row; `rows(db, table)` reads them back                |
 | `fail({ method?, path, status, type? })`     | Makes the next matching call fail                             |
@@ -1837,9 +1840,9 @@ it('knows the caller', async () => {
 What the fake supports:
 
 - **Endpoints:** `/ping`; the account (get, memberships, email and password, token and anonymous
-  sign-in, OAuth2 tokens, getting and deleting a session, MFA factors and challenges); users (get,
-  create a JWT); deleting all project sessions; TablesDB rows (create, get, list, update, upsert,
-  delete) with transactions.
+  sign-in, OAuth2 tokens, getting and deleting a session, MFA factors and challenges, email
+  verification, password recovery); users (get, list, create a JWT); deleting all project sessions;
+  TablesDB rows (create, get, list, update, upsert, delete) with transactions.
 - **MFA:** a session of a user with `mfa: true` is pending until it has two factors.
 - **Queries:** `equal`, `notEqual`, `lessThan`, `lessThanEqual`, `greaterThan`, `greaterThanEqual`,
   `between`, `isNull`, `isNotNull`, `startsWith`, `endsWith`, `contains`, `limit`, `offset`,
