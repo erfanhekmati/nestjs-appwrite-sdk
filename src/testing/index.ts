@@ -4,10 +4,10 @@ export {
   OfflineClient,
 } from './appwrite-testing.module.js';
 export { createMockMembership, createMockSession, createMockUser } from './mocks.js';
-export {
-  FakeAppwrite,
-  type FakeEmail,
-  type FakeAppwriteOptions,
-  type FakeFailure,
-  type RecordedRequest,
-} from './fake-appwrite.js';
+export { FakeAppwrite } from './fake-appwrite/fake-appwrite.js';
+export type {
+  FakeAppwriteOptions,
+  FakeEmail,
+  FakeFailure,
+  RecordedRequest,
+} from './fake-appwrite/types.js';
