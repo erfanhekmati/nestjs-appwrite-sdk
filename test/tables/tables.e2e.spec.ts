@@ -4,6 +4,7 @@ import {
   Get,
   type INestApplication,
   Injectable,
+  Logger,
   Module,
   Param,
   Post,
@@ -12,7 +13,17 @@ import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import { type Models, Query } from 'node-appwrite';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
+import {
+  type MockInstance,
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from 'vitest';
 import {
   AppwriteAuthGuard,
   AppwriteExceptionFilter,
@@ -150,14 +161,72 @@ describe('tables and transactions', () => {
     expect(patch.at(-1)?.body).toMatchObject({ rollback: true });
   });
 
-  it('rolls back and reports the error when the commit fails', async () => {
-    fake.fail({
-      method: 'PATCH',
-      path: /^\/tablesdb\/transactions\//,
-      status: 409,
-      type: 'transaction_conflict',
+  describe('when the commit fails', () => {
+    const FINISH = { method: 'PATCH', path: /^\/tablesdb\/transactions\// };
+    /** What the app asked of its transactions, in order. */
+    const finished = () =>
+      fake.requests
+        .filter((r) => r.method === FINISH.method && FINISH.path.test(r.path))
+        .map((r) => (r.body.commit ? 'commit' : 'rollback'));
+    let warn: MockInstance;
+    beforeEach(() => {
+      warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
     });
-    await expect(bank.transfer('a', 'b', 30)).rejects.toMatchObject({ code: 409 });
+
+    it('leaves alone a transaction that a conflict has closed', async () => {
+      const transfer = withTransaction(bank.accounts, async (tx) => {
+        await tx.use(bank.accounts).update('a', { balance: 70 });
+        await bank.accounts.update('a', { balance: 5 });
+      });
+      await expect(transfer).rejects.toMatchObject({ code: 409, type: 'transaction_conflict' });
+      expect(finished()).toEqual(['commit']);
+      expect(warn).not.toHaveBeenCalled();
+      expect(balances()).toContainEqual(['a', 5]);
+    });
+
+    it.each([400, 401, 403, 404, 410])('does not roll back after a %i', async (status) => {
+      fake.fail({ ...FINISH, status });
+      await expect(bank.transfer('a', 'b', 30)).rejects.toMatchObject({ code: status });
+      expect(finished()).toEqual(['commit']);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it.each([429, 500, 503])('rolls back after a %i', async (status) => {
+      fake.fail({ ...FINISH, status });
+      await expect(bank.transfer('a', 'b', 30)).rejects.toMatchObject({ code: status });
+      expect(finished()).toEqual(['commit', 'rollback']);
+      expect(warn).not.toHaveBeenCalled();
+      expect(balances()).toContainEqual(['a', 100]);
+    });
+
+    it.each([
+      ['a network error', new TypeError('fetch failed')],
+      ['an error that is not from Appwrite', new Error('from an interceptor')],
+    ])('rolls back after %s', async (_, error) => {
+      const { tables } = bank.accounts;
+      const update = tables.updateTransaction.bind(tables);
+      vi.spyOn(tables, 'updateTransaction').mockImplementation((params: any) =>
+        params.commit ? Promise.reject(error) : update(params),
+      );
+      await expect(bank.transfer('a', 'b', 30)).rejects.toBe(error);
+      expect(finished()).toEqual(['rollback']);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('warns when that rollback fails, and still reports the commit', async () => {
+      fake.fail({ ...FINISH, status: 503 });
+      fake.fail({ ...FINISH, status: 500, message: 'still down' });
+      await expect(bank.transfer('a', 'b', 30)).rejects.toMatchObject({ code: 503 });
+      expect(finished()).toEqual(['commit', 'rollback']);
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/Could not roll back.*still down/));
+    });
+  });
+
+  it('warns when the rollback after a failed work fails', async () => {
+    const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    fake.fail({ method: 'PATCH', path: /^\/tablesdb\/transactions\//, status: 400 });
+    await expect(bank.transfer('a', 'b', 30, true)).rejects.toThrow('card declined');
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it('acts as the signed-in user with @UserTable()', async () => {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Models } from 'node-appwrite';
 import { FakeError, id, now } from './protocol.js';
 
@@ -10,24 +11,36 @@ export interface Operation {
   permissions?: string[] | null;
 }
 
+/** An operation waiting for its transaction's commit. */
+interface StagedOperation extends Operation {
+  /** When it was staged: by the clock, and in writes to the fake. */
+  at: string;
+  revision: number;
+}
+
 interface StoredTransaction {
   transaction: Models.Transaction;
-  operations: Operation[];
+  operations: StagedOperation[];
 }
+
+type Table = Map<string, Models.Row>;
 
 /** The TablesDB rows and transactions of a `FakeAppwrite`. */
 export class FakeTables {
-  private readonly tables = new Map<string, Map<string, Models.Row>>();
+  private readonly tables = new Map<string, Table>();
+  /** The write that last changed each row. Deciding conflicts by time would be too coarse. */
+  private readonly revisions = new WeakMap<Models.Row, number>();
+  private revision = 0;
   private readonly transactions = new Map<string, StoredTransaction>();
   private sequence = 0;
 
-  /** In insertion order. */
-  rows(databaseId: string, tableId: string): Models.Row[] {
-    return [...this.table(databaseId, tableId).values()];
+  /** In insertion order. With a transaction, as it would leave them. */
+  rows(databaseId: string, tableId: string, transactionId?: string): Models.Row[] {
+    return [...this.view(databaseId, tableId, transactionId).values()];
   }
 
-  row(databaseId: string, tableId: string, rowId: string): Models.Row {
-    const row = this.table(databaseId, tableId).get(rowId);
+  row(databaseId: string, tableId: string, rowId: string, transactionId?: string): Models.Row {
+    const row = this.view(databaseId, tableId, transactionId).get(rowId);
     if (!row) throw rowNotFound();
     return row;
   }
@@ -52,7 +65,7 @@ export class FakeTables {
       // Atomic, like Appwrite: restore the snapshot if any operation fails.
       const snapshot = new Map([...this.tables].map(([k, v]) => [k, new Map(v)]));
       try {
-        for (const operation of stored.operations) this.writeRow(operation);
+        this.commit(stored.operations);
       } catch (error) {
         this.tables.clear();
         for (const [k, v] of snapshot) this.tables.set(k, v);
@@ -61,7 +74,7 @@ export class FakeTables {
       }
       stored.transaction.status = 'committed';
     } else if (body.rollback) {
-      stored.transaction.status = 'rolledBack';
+      stored.transaction.status = 'failed';
     }
     stored.transaction.$updatedAt = now();
     return stored.transaction;
@@ -71,10 +84,16 @@ export class FakeTables {
   apply(operation: Operation, transactionId: string | undefined): Models.Row | undefined {
     if (!transactionId) return this.writeRow(operation);
     const stored = this.pendingTransaction(transactionId);
-    stored.operations.push(operation);
+    const { action, databaseId, tableId, rowId } = operation;
+    const existing = this.view(databaseId, tableId, transactionId).get(rowId);
+    if ((action === 'update' || action === 'delete') && !existing) throw rowNotFound();
+
+    const staged = { ...operation, at: now(), revision: this.revision };
+    stored.operations.push(staged);
     stored.transaction.operations = stored.operations.length;
-    const existing = this.table(operation.databaseId, operation.tableId).get(operation.rowId);
-    return operation.action === 'delete' ? undefined : this.buildRow(operation, existing);
+    if (action === 'delete') return undefined;
+    // Only an update answers with the columns that were there before.
+    return this.stagedRow(staged, action === 'update' ? existing : undefined);
   }
 
   writeRow(operation: Operation): Models.Row {
@@ -91,6 +110,9 @@ export class FakeTables {
       return existing!;
     }
     const row = this.buildRow(operation, existing);
+    // Appwrite skips an update that changes nothing, so it conflicts with no transaction.
+    if (existing && sameContent(existing, row)) return existing;
+    this.revisions.set(row, ++this.revision);
     table.set(row.$id, row);
     return row;
   }
@@ -100,7 +122,51 @@ export class FakeTables {
     this.transactions.clear();
   }
 
-  private table(databaseId: string, tableId: string): Map<string, Models.Row> {
+  /** Writes the operations, unless a row changed after the operation on it was staged. */
+  private commit(operations: StagedOperation[]): void {
+    /** Rows this transaction has written, which it can't conflict with. */
+    const written = new Set<Models.Row>();
+    for (const operation of operations) {
+      const { action, databaseId, tableId, rowId } = operation;
+      const existing = this.table(databaseId, tableId).get(rowId);
+      const conflicts =
+        existing &&
+        (action === 'create' ||
+          (!written.has(existing) && (this.revisions.get(existing) ?? 0) > operation.revision));
+      if (conflicts) {
+        throw new FakeError(
+          409,
+          'transaction_conflict',
+          'The transaction has a conflict. Please check the operations and try again.',
+        );
+      }
+      const row = this.writeRow(operation);
+      if (action !== 'delete') written.add(row);
+    }
+  }
+
+  /** The table as a transaction sees it: with its own writes, as long as it is pending. */
+  private view(databaseId: string, tableId: string, transactionId?: string): Table {
+    const table = this.table(databaseId, tableId);
+    if (!transactionId) return table;
+    const { transaction, operations } = this.transaction(transactionId);
+    if (transaction.status !== 'pending') return table;
+
+    const view = new Map(table);
+    for (const operation of operations) {
+      if (operation.databaseId !== databaseId || operation.tableId !== tableId) continue;
+      const { action, rowId } = operation;
+      const existing = view.get(rowId);
+      if (action === 'delete') view.delete(rowId);
+      // A row deleted from outside stays gone.
+      else if (action !== 'update' || existing) {
+        view.set(rowId, this.stagedRow(operation, action === 'create' ? undefined : existing));
+      }
+    }
+    return view;
+  }
+
+  private table(databaseId: string, tableId: string): Table {
     const key = `${databaseId}/${tableId}`;
     let table = this.tables.get(key);
     if (!table) {
@@ -110,7 +176,7 @@ export class FakeTables {
     return table;
   }
 
-  private pendingTransaction(transactionId: string): StoredTransaction {
+  private transaction(transactionId: string): StoredTransaction {
     const stored = this.transactions.get(transactionId);
     if (!stored) {
       throw new FakeError(
@@ -119,13 +185,28 @@ export class FakeTables {
         'Transaction with the requested ID could not be found.',
       );
     }
+    return stored;
+  }
+
+  private pendingTransaction(transactionId: string): StoredTransaction {
+    const stored = this.transaction(transactionId);
     if (stored.transaction.status !== 'pending') {
-      throw new FakeError(400, 'transaction_invalid_state', 'Transaction is not pending.');
+      throw new FakeError(400, 'transaction_not_ready', 'Transaction is not pending.');
     }
     return stored;
   }
 
-  private buildRow(operation: Operation, existing: Models.Row | undefined): Models.Row {
+  /** The row before it is committed. A new one has no sequence yet. */
+  private stagedRow(operation: StagedOperation, existing: Models.Row | undefined): Models.Row {
+    return this.buildRow(operation, existing, existing?.$sequence ?? '', operation.at);
+  }
+
+  private buildRow(
+    operation: Operation,
+    existing: Models.Row | undefined,
+    sequence = existing?.$sequence ?? String(++this.sequence),
+    at = now(),
+  ): Models.Row {
     const {
       $id: _id,
       $sequence: _seq,
@@ -135,14 +216,18 @@ export class FakeTables {
       ...existing,
       ...data,
       $id: operation.rowId,
-      $sequence: existing?.$sequence ?? String(++this.sequence),
+      $sequence: sequence,
       $tableId: operation.tableId,
       $databaseId: operation.databaseId,
-      $createdAt: existing?.$createdAt ?? now(),
-      $updatedAt: now(),
+      $createdAt: existing?.$createdAt ?? at,
+      $updatedAt: at,
       $permissions: operation.permissions ?? existing?.$permissions ?? [],
     } as Models.Row;
   }
+}
+
+function sameContent(a: Models.Row, b: Models.Row): boolean {
+  return isDeepStrictEqual({ ...a, $updatedAt: '' }, { ...b, $updatedAt: '' });
 }
 
 function rowNotFound(): FakeError {

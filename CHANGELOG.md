@@ -56,6 +56,11 @@ All notable changes to this package. The format follows
 - `FakeAppwrite` handles email verification, password recovery and listing users, and records the
   emails in `emails`.
 - `FakeAppwrite.addPasskey()` and passkey sign-in on the fake.
+- `FakeAppwrite` follows Appwrite 2.7.4 more closely. `select` picks columns, `cursorBefore` gives the
+  rows just before the cursor, reads in a transaction see its own writes, and a commit fails with
+  `409 transaction_conflict` when a row it writes has changed since. Reading with an unknown
+  transaction, or staging a change to a missing row, is a `404`. A `limit` of 0, and any query but
+  `select` on a single row, are a `400`.
 - Cross-origin protection for cookie sessions (`csrf` option), and `sessionCookieName: false`.
 - Startup warnings for plain `http` endpoints on public hosts, and for `selfSigned` in production.
 - `exposeError` option for the health check.
@@ -80,6 +85,8 @@ All notable changes to this package. The format follows
 
 - Stacking `@RequireLabels()` or `@RequireTeam()` on one handler or controller enforced only the
   top one, so users who met just that one got in. All of them now apply.
+- `withTransaction()` tried to roll back a transaction that Appwrite had closed already, and logged
+  "Could not roll back transaction" for every commit conflict.
 - With `auth.cacheTtl` on, a session could stay cached after sign-out or `signOutAllUsers()` when
   another request was verifying it at that moment.
 
