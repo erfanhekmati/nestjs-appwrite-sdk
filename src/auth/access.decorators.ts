@@ -1,0 +1,116 @@
+import { SetMetadata } from '@nestjs/common';
+import 'reflect-metadata';
+
+export const APPWRITE_PUBLIC_KEY = 'nestjs-appwrite-sdk:public';
+export const APPWRITE_OPTIONAL_AUTH_KEY = 'nestjs-appwrite-sdk:optional-auth';
+export const APPWRITE_PENDING_MFA_KEY = 'nestjs-appwrite-sdk:pending-mfa';
+export const APPWRITE_LABELS_KEY = 'nestjs-appwrite-sdk:labels';
+export const APPWRITE_TEAMS_KEY = 'nestjs-appwrite-sdk:teams';
+export const APPWRITE_VERIFIED_EMAIL_KEY = 'nestjs-appwrite-sdk:verified-email';
+export const APPWRITE_TEAM_PARAMS_KEY = 'nestjs-appwrite-sdk:team-params';
+export const APPWRITE_DENY_ANONYMOUS_KEY = 'nestjs-appwrite-sdk:deny-anonymous';
+export const APPWRITE_RECENT_SIGN_IN_KEY = 'nestjs-appwrite-sdk:recent-sign-in';
+
+export interface TeamRequirement {
+  teamId: string;
+  /** Any of these roles qualifies. Empty means any confirmed member. */
+  roles: string[];
+}
+
+export interface TeamParamRequirement {
+  /** Name of the route parameter, GraphQL argument or message field holding the team ID. */
+  param: string;
+  /** Any of these roles qualifies. Empty means any confirmed member. */
+  roles: string[];
+}
+
+/**
+ * Skips authentication. Ignored when the handler or its class has a
+ * requirement decorator, so a public controller can't expose a restricted route.
+ */
+export const Public = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(APPWRITE_PUBLIC_KEY, true);
+
+/**
+ * Authenticates when credentials are valid and continues as a guest otherwise.
+ * Ignored, like `@Public()`, when a requirement decorator applies.
+ */
+export const OptionalAuth = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(APPWRITE_OPTIONAL_AUTH_KEY, true);
+
+/**
+ * For the routes that finish multi-factor sign-in: also lets in a session whose
+ * second factor is pending. Such a request has no user, so only
+ * `@AppwriteSession()` has a value.
+ *
+ * Credentials are still required and the cross-origin check applies, even
+ * alongside `@Public()` or `@OptionalAuth()`. Ignored when a requirement
+ * decorator applies, since those need a complete sign-in.
+ */
+export const AllowPendingMfa = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(APPWRITE_PENDING_MFA_KEY, true);
+
+/**
+ * Like `SetMetadata`, but adds to the list already there. Overwriting it would
+ * enforce only one of two stacked requirements, and let a subclass drop its
+ * parent's.
+ */
+function appendRequirement<T>(key: string, requirement: T): MethodDecorator & ClassDecorator {
+  return (target: object, _property?: string | symbol, descriptor?: PropertyDescriptor) => {
+    const holder: object = descriptor?.value ?? target;
+    const existing: T[] = Reflect.getMetadata(key, holder) ?? [];
+    Reflect.defineMetadata(key, [...existing, requirement], holder);
+  };
+}
+
+/** Requires any one of the labels. Every `@RequireLabels()` that applies must pass. */
+export const RequireLabels = (...labels: string[]): MethodDecorator & ClassDecorator =>
+  appendRequirement(APPWRITE_LABELS_KEY, labels);
+
+/**
+ * Requires a confirmed team membership, with any one of `roles` if given.
+ * Every `@RequireTeam()` that applies must pass.
+ */
+export const RequireTeam = (teamId: string, ...roles: string[]): MethodDecorator & ClassDecorator =>
+  appendRequirement<TeamRequirement>(APPWRITE_TEAMS_KEY, { teamId, roles });
+
+export const RequireVerifiedEmail = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(APPWRITE_VERIFIED_EMAIL_KEY, true);
+
+/**
+ * Like `@RequireTeam()`, for a team named by the request: `param` is a route
+ * parameter (HTTP), a top-level argument (GraphQL) or a field of the message
+ * (WebSocket). The caller chooses that value, so the handler must act on this
+ * same one, and rows still need their own permissions.
+ */
+export function RequireTeamFromParam(
+  param: string,
+  ...roles: string[]
+): MethodDecorator & ClassDecorator {
+  if (!param) {
+    throw new Error('nestjs-appwrite-sdk: @RequireTeamFromParam() needs a parameter name.');
+  }
+  return appendRequirement<TeamParamRequirement>(APPWRITE_TEAM_PARAMS_KEY, { param, roles });
+}
+
+/**
+ * Refuses anonymous accounts: those with no email or phone whose session is
+ * anonymous, or can't be read.
+ */
+export const DenyAnonymous = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(APPWRITE_DENY_ANONYMOUS_KEY, true);
+
+/**
+ * Requires a session created within the last `minutes`; the strictest limit that
+ * applies wins. JWTs are refused, as they don't show when the user signed in.
+ */
+export function RequireRecentSignIn(options: {
+  minutes: number;
+}): MethodDecorator & ClassDecorator {
+  const { minutes } = options;
+  // A limit such as NaN would otherwise surface only when a request arrives.
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    throw new Error('nestjs-appwrite-sdk: @RequireRecentSignIn() needs a positive "minutes".');
+  }
+  return appendRequirement(APPWRITE_RECENT_SIGN_IN_KEY, minutes);
+}

@@ -28,8 +28,8 @@ import {
   APPWRITE_VERIFIED_EMAIL_KEY,
   type TeamParamRequirement,
   type TeamRequirement,
-  setAppwriteAuthContext,
-} from './auth.decorators.js';
+} from './access.decorators.js';
+import { setAppwriteAuthContext } from './auth-context.js';
 
 interface Requirements {
   verifiedEmail: boolean;

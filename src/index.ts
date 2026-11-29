@@ -128,11 +128,7 @@ export {
 } from './auth/appwrite-auth.service.js';
 export { AppwriteAuthGuard } from './auth/appwrite-auth.guard.js';
 export {
-  APPWRITE_AUTH_CONTEXT,
   AllowPendingMfa,
-  AppwriteAuth,
-  AppwriteSession,
-  CurrentUser,
   DenyAnonymous,
   OptionalAuth,
   Public,
@@ -143,10 +139,15 @@ export {
   RequireVerifiedEmail,
   type TeamParamRequirement,
   type TeamRequirement,
+} from './auth/access.decorators.js';
+export { APPWRITE_AUTH_CONTEXT, getAppwriteAuthContext } from './auth/auth-context.js';
+export {
+  AppwriteAuth,
+  AppwriteSession,
+  CurrentUser,
   UserRow,
   UserTable,
-  getAppwriteAuthContext,
-} from './auth/auth.decorators.js';
+} from './auth/param.decorators.js';
 
 export { AppwriteExceptionFilter } from './errors/appwrite-exception.filter.js';
 export {

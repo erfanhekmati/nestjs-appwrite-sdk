@@ -12,7 +12,7 @@ import {
 import { ModuleRef, Reflector } from '@nestjs/core';
 import { DEFAULT_CONNECTION, getAppwriteOptionsToken } from '../core/appwrite.constants.js';
 import type { ResolvedAppwriteOptions } from '../core/appwrite.options.js';
-import { Public } from '../auth/auth.decorators.js';
+import { Public } from '../auth/access.decorators.js';
 import { type RequestLike, readHeader } from '../http/request-credentials.js';
 
 const WEBHOOK_KEY = 'nestjs-appwrite-sdk:webhook';
