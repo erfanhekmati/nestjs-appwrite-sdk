@@ -359,7 +359,7 @@ export const appwrite = AppwriteModule.forRootAsync({ useClass: AppwriteConfigSe
 | `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.         |
 | `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.      |
 | `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: see [limits](#limits-on-messages-and-accounts).                  |
-| `trustProxy`          | `false`                 | Forward `req.ip` to Appwrite. Turn it on only when your HTTP adapter trusts its proxy.                 |
+| `trustProxy`          | `false`                 | Send `req.ip` to Appwrite ([ignored by 2.7.4](#known-limits)). Only if your adapter trusts its proxy.  |
 
 **Behaviour**
 
@@ -444,8 +444,8 @@ export class ProfileController {
 ### Acting for the current caller
 
 Public routes that create a session or send a message should tell Appwrite who is really asking.
-`@AppwriteAdmin()` builds a service per request, with the API key plus the caller's user agent (and
-IP address with `trustProxy`):
+`@AppwriteAdmin()` builds a service per request, with the API key plus the caller's user agent. With
+`trustProxy` it also sends the IP address, which [not every server reads](#known-limits):
 
 ```ts
 // otp.controller.ts
@@ -477,7 +477,7 @@ Inject `AppwriteClientFactory` when you need a client outside these cases:
 | Method                              | Returns a client that…                                                                      |
 | ----------------------------------- | ------------------------------------------------------------------------------------------- |
 | `createClient()`                    | has the endpoint and project only                                                           |
-| `createAdminClient(req?)`           | uses the API key; given a request, records the user agent (and IP with `trustProxy`)        |
+| `createAdminClient(req?)`           | uses the API key; given a request, forwards the user agent (and IP with `trustProxy`)       |
 | `createSessionClient(secret)`       | acts as the owner of this session                                                           |
 | `createJwtClient(jwt)`              | acts as the user this JWT was issued for                                                    |
 | `createClientForCredentials(creds)` | acts as the user behind a session or JWT                                                    |
@@ -1230,6 +1230,9 @@ export class MfaController {
 - Credentials are always required and the [cross-origin check](#cross-origin-protection) applies,
   even if the route or controller is also `@Public()` or `@OptionalAuth()`.
 - On `@OptionalAuth()` routes, a pending session counts as a guest.
+- **Recovery codes:** on Appwrite 2.7.4, create the challenge with
+  `factor: 'recoveryCode' as AuthenticationFactor`. With `AuthenticationFactor.Recoverycode` the
+  challenge is created, but a correct code gets `401`.
 - Rate-limit these routes, so codes can't be guessed or sent in bulk.
 
 ### Turning MFA on
@@ -2068,6 +2071,9 @@ What the fake supports:
 - **Real servers:** the automated tests use the fake server. `scripts/verify-appwrite.mjs` in the
   repository checks the account flows against a real one, and passes on Appwrite 2.7.4. It hasn't
   been run on earlier 2.7 releases, and doesn't cover OAuth2.
+- **Caller's address:** self-hosted Appwrite 2.7.4 ignores the address that `trustProxy` sends, so
+  sessions record the address your server calls from. The user agent does arrive. Appwrite Cloud
+  hasn't been tested. The package's own limits use `req.ip` and aren't affected.
 - **Per process:** the limits and the user cache aren't shared between instances. Appwrite's own limit
   on completing a recovery or verification does cover them all, unless the server runs with
   `_APP_OPTIONS_ABUSE=disabled`.

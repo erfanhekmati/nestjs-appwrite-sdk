@@ -38,8 +38,8 @@ function adminServicePipe(service: AppwriteServiceClass, connection: string): Ty
 
 /**
  * An SDK service using the API key, built per request so Appwrite records the
- * caller's user agent (and IP with `trustProxy`):
- * `@AppwriteAdmin(Account) account: Account`.
+ * caller's user agent. With `trustProxy` the IP is sent too, though not every server
+ * reads it. Use it as `@AppwriteAdmin(Account) account: Account`.
  *
  * It has the project's rights, not the caller's: no permissions apply and the
  * caller isn't authenticated. Needs no guard.

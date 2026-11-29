@@ -30,8 +30,9 @@ export class AppwriteClientFactory {
   }
 
   /**
-   * Uses the API key. Given the request, forwards the user agent (and the IP when
-   * `trustProxy` is on) so sessions record the end user rather than the server.
+   * Uses the API key. Given the request, forwards the user agent so sessions record the end
+   * user's browser rather than the server's. With `trustProxy` it also sends the IP, which
+   * self-hosted Appwrite 2.7.4 ignores.
    */
   createAdminClient(request?: RequestLike): Client {
     if (!this.options.apiKey) {

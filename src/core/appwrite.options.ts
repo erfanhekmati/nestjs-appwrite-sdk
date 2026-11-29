@@ -69,6 +69,7 @@ export interface AppwriteModuleOptions {
   /**
    * Forward `request.ip` on admin clients. Enable only when the HTTP adapter
    * trusts its proxy; otherwise clients choose their own IP. Defaults to `false`.
+   * Self-hosted Appwrite 2.7.4 ignores the forwarded address.
    */
   trustProxy?: boolean;
   auth?: AppwriteAuthOptions;
