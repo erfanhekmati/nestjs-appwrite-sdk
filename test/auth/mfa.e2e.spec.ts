@@ -28,8 +28,8 @@ import {
   Public,
   type RequestLike,
   RequireLabels,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 @Controller()
 class MfaController {

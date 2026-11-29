@@ -22,11 +22,8 @@ import {
   AppwriteSessionService,
   CurrentUser,
   Public,
-  appendSetCookie,
-  serializeCookie,
-} from '../src/index.js';
-import { resolveCookieOptions } from '../src/http/cookies.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 @Controller('auth')
 class AuthController {
@@ -277,112 +274,5 @@ describe('AppwriteSessionService', () => {
         .set('Cookie', valueOf(state)!)
         .expect(400);
     });
-  });
-});
-
-describe('cookies', () => {
-  const options = resolveCookieOptions({}, 'test');
-
-  it('serializes with safe defaults and encodes the value', () => {
-    expect(serializeCookie('s', 'a b;c', { ...options, maxAge: 10 })).toBe(
-      's=a%20b%3Bc; Path=/; Max-Age=10; HttpOnly; Secure; SameSite=Lax',
-    );
-  });
-
-  it('rejects unsafe cookie options', () => {
-    expect(() => resolveCookieOptions({ sameSite: 'none', secure: false }, 'test')).toThrow(
-      /secure/,
-    );
-    expect(() => resolveCookieOptions({ domain: 'evil.com; Path=/' }, 'test')).toThrow(/domain/);
-    expect(() => resolveCookieOptions({ path: '/a; HttpOnly' }, 'test')).toThrow(/path/);
-    expect(() => serializeCookie('bad name', 'x', options)).toThrow(/cookie name/);
-  });
-
-  it('appends Set-Cookie on Express, Fastify and plain Node.js responses', () => {
-    const express: string[] = [];
-    appendSetCookie({ append: (_n, v) => express.push(v) }, 'a=1');
-    expect(express).toEqual(['a=1']);
-
-    const fastify: string[] = [];
-    appendSetCookie({ header: (_n, v) => fastify.push(v), raw: {} }, 'b=2');
-    expect(fastify).toEqual(['b=2']);
-
-    const headers: Record<string, unknown> = { 'set-cookie': 'x=0' };
-    appendSetCookie(
-      {
-        getHeader: (n) => headers[n.toLowerCase()],
-        setHeader: (n, v) => {
-          headers[n.toLowerCase()] = v;
-        },
-      },
-      'c=3',
-    );
-    expect(headers['set-cookie']).toEqual(['x=0', 'c=3']);
-  });
-});
-
-describe('AttemptLimiter', () => {
-  it('blocks after maxFailures, per account and per IP, until the window ends', async () => {
-    const { AttemptLimiter } = await import('../src/session/rate-limit/attempt-limiter.js');
-    let now = 0;
-    const limiter = new AttemptLimiter(
-      { enabled: true, maxFailures: 2, windowMs: 1000 },
-      () => now,
-    );
-    const attempt = (ip: string, account: string) => limiter.reserve(ip, account);
-    expect(attempt('1.1.1.1', 'a').allowed).toBe(true);
-    expect(attempt('1.1.1.1', 'A ').allowed).toBe(true);
-    expect(attempt('1.1.1.1', 'a')).toEqual({ allowed: false, retryAfter: 1 });
-    expect(attempt('2.2.2.2', 'a').allowed).toBe(true);
-    for (const account of ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'])
-      expect(attempt('1.1.1.1', account).allowed).toBe(true);
-    // 10 failures from one address block it for every account (5 x maxFailures).
-    expect(attempt('1.1.1.1', 'new').allowed).toBe(false);
-    now = 1000;
-    expect(attempt('1.1.1.1', 'a').allowed).toBe(true);
-  });
-
-  it('counts an account across addresses only when asked to', async () => {
-    const { AttemptLimiter } = await import('../src/session/rate-limit/attempt-limiter.js');
-    const limiter = new AttemptLimiter({ enabled: true, maxFailures: 1, windowMs: 1000 });
-    expect(limiter.reserve('1.1.1.1', 'a', { perAccount: true }).allowed).toBe(true);
-    expect(limiter.reserve('2.2.2.2', 'a', { perAccount: true }).allowed).toBe(false);
-    expect(limiter.reserve('2.2.2.2', 'a').allowed).toBe(true);
-  });
-
-  it('takes an attempt back once, and never out of a later window', async () => {
-    const { AttemptLimiter } = await import('../src/session/rate-limit/attempt-limiter.js');
-    let now = 0;
-    const limiter = new AttemptLimiter(
-      { enabled: true, maxFailures: 2, windowMs: 1000 },
-      () => now,
-    );
-    const reserve = () => {
-      const attempt = limiter.reserve('ip', 'a');
-      if (!attempt.allowed) throw new Error('refused');
-      return attempt;
-    };
-    reserve();
-    const second = reserve();
-    second.refund();
-    second.refund();
-    const slow = reserve();
-    expect(() => reserve()).toThrow('refused');
-
-    now = 1000;
-    reserve();
-    reserve();
-    slow.refund();
-    expect(() => reserve()).toThrow('refused');
-  });
-
-  it('can be turned off', async () => {
-    const { AttemptLimiter, resolveSignInLimit } =
-      await import('../src/session/rate-limit/attempt-limiter.js');
-    const limiter = new AttemptLimiter(resolveSignInLimit(false, 'test'));
-    for (let i = 0; i < 100; i++) {
-      expect(limiter.reserve('ip', 'a', { perAccount: true }).allowed).toBe(true);
-    }
-    expect(() => resolveSignInLimit({ maxFailures: 0 }, 'test')).toThrow(/maxFailures/);
   });
 });

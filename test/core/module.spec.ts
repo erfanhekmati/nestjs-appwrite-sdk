@@ -12,7 +12,7 @@ import {
   InjectAppwriteClient,
   InjectAppwriteClientFactory,
   getAppwriteServiceToken,
-} from '../src/index.js';
+} from '../../src/index.js';
 
 const options: AppwriteModuleOptions = {
   endpoint: 'https://fra.cloud.appwrite.io/v1',

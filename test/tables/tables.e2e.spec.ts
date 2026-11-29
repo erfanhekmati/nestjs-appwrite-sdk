@@ -23,8 +23,8 @@ import {
   UserTable,
   ownerPermissions,
   withTransaction,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 type Account = Models.Row & { owner: string; balance: number };
 

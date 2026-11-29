@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   type AppwriteModuleOptions,
   resolveAppwriteOptions,
-} from '../src/core/appwrite.options.js';
+} from '../../src/core/appwrite.options.js';
 import {
   AppwriteAuthService,
   AppwriteClientFactory,
@@ -13,8 +13,8 @@ import {
   AuthFlow,
   type RequestLike,
   bindAuthFlow,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 const credentials = { email: 'ana@example.com', password: 'right' };
 const callbackUrl = 'https://api.example.com/auth/callback';

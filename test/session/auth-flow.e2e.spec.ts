@@ -26,8 +26,8 @@ import {
   AppwriteModule,
   AuthFlow,
   type TokenSignIn,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 class Envelope implements NestInterceptor {
   intercept(_context: ExecutionContext, next: CallHandler) {

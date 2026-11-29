@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { resolveAppwriteOptions } from '../src/core/appwrite.options.js';
+import { resolveAppwriteOptions } from '../../src/core/appwrite.options.js';
 import {
   type AppwriteCredentials,
   type AppwriteInstrumentation,
@@ -7,8 +7,8 @@ import {
   AppwriteClientFactory,
   AppwriteSessionService,
   type RequestLike,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 /** Pauses one call to Appwrite until the test lets it go on. */
 function gate(method: string, path: RegExp, when: 'before' | 'after') {

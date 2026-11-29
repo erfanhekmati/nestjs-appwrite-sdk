@@ -1,7 +1,7 @@
 import { Client, type Models, Query, TablesDB } from 'node-appwrite';
 import { afterAll, beforeAll, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
-import { listAll, paginate } from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+import { listAll, paginate } from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 type Note = Models.Row & { title: string; done: boolean };
 

@@ -11,8 +11,8 @@ import {
   AppwriteModule,
   CurrentUser,
   RequireTeam,
-} from '../src/index.js';
-import { AppwriteTestingModule } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { AppwriteTestingModule } from '../../src/testing/index.js';
 
 @Injectable()
 class UserDirectory {

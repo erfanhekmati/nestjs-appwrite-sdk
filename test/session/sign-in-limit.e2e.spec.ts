@@ -13,8 +13,12 @@ import { Test } from '@nestjs/testing';
 import type { Request, Response } from 'express';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { AppwriteExceptionFilter, AppwriteModule, AppwriteSessionService } from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+import {
+  AppwriteExceptionFilter,
+  AppwriteModule,
+  AppwriteSessionService,
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 @Controller('auth')
 class AuthController {

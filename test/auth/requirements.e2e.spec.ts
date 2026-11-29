@@ -3,8 +3,8 @@ import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import { AppwriteAuthGuard, AppwriteModule, RequireLabels, RequireTeam } from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+import { AppwriteAuthGuard, AppwriteModule, RequireLabels, RequireTeam } from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 @Controller('stacked')
 class StackedController {

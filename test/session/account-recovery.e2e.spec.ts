@@ -19,8 +19,8 @@ import {
   AuthFlow,
   Public,
   RequireVerifiedEmail,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 const resetUrl = 'https://app.example.com/reset';
 const verifyUrl = 'https://app.example.com/verify';

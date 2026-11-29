@@ -13,8 +13,8 @@ import {
   CurrentUser,
   type PasskeyFinish,
   Public,
-} from '../src/index.js';
-import { FakeAppwrite } from '../src/testing/index.js';
+} from '../../src/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 @Controller('auth')
 class PasskeyController {

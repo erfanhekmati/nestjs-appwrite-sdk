@@ -23,7 +23,7 @@ import {
   OnAppwriteEvent,
   WebhookEvent,
   signAppwriteWebhook,
-} from '../src/index.js';
+} from '../../src/index.js';
 
 const URL = 'https://api.example.com/hooks/appwrite';
 const KEY = 'event-signature-key';

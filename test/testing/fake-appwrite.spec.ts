@@ -1,6 +1,6 @@
 import { Account, AuthenticationFactor, Client, ID, Query, TablesDB } from 'node-appwrite';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { FakeAppwrite } from '../src/testing/index.js';
+import { FakeAppwrite } from '../../src/testing/index.js';
 
 describe('FakeAppwrite', () => {
   let fake: FakeAppwrite;
