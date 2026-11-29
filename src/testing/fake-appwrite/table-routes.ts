@@ -6,7 +6,7 @@ import {
   ok,
   routeNotFound,
 } from './protocol.js';
-import { applyQueries, isPaging, parseQueries } from './queries.js';
+import { assertSelectOnly, parseQueries, queryPage, selectColumns } from './queries.js';
 import type { FakeTables, Operation } from './tables.js';
 
 /** Everything under `/tablesdb`. */
@@ -29,16 +29,11 @@ export function tableRoutes(tables: FakeTables, request: FakeRequest): FakeRespo
     undefined;
 
   if (!rowId && method === 'GET') {
-    const list = tables.rows(databaseId, tableId);
     const queries = parseQueries(url);
-    const filtered = applyQueries(
-      list,
-      queries.filter((q) => !isPaging(q)),
-      Number.POSITIVE_INFINITY,
-    );
-    const page = applyQueries(filtered, queries.filter(isPaging));
+    const page = queryPage(tables.rows(databaseId, tableId, transactionId), queries);
+    const rows = page.items.map((row) => selectColumns(row, queries));
     const withTotal = url.searchParams.get('total') !== 'false';
-    return ok({ total: withTotal ? filtered.length : 0, rows: page });
+    return ok({ total: withTotal ? page.total : 0, rows });
   }
   if (!rowId && method === 'POST') {
     const operation: Operation = {
@@ -54,7 +49,9 @@ export function tableRoutes(tables: FakeTables, request: FakeRequest): FakeRespo
   if (!rowId) throw routeNotFound();
 
   if (method === 'GET') {
-    return ok(tables.row(databaseId, tableId, rowId));
+    const queries = parseQueries(url);
+    assertSelectOnly(queries);
+    return ok(selectColumns(tables.row(databaseId, tableId, rowId, transactionId), queries));
   }
   const action = ({ PATCH: 'update', PUT: 'upsert', DELETE: 'delete' } as const)[
     method as 'PATCH' | 'PUT' | 'DELETE'
