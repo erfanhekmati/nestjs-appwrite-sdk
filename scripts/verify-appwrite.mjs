@@ -1,15 +1,20 @@
 /**
  * Runs each account flow once against a real Appwrite server, using the built
- * package, and writes a report to `docs/plans/`.
+ * package, and writes `appwrite-check-<version>.md` where you run it.
  *
- * Use a throwaway project: it creates users, sends email and deletes the users it
- * made. Setup and variables are in `.env.example`.
+ * Run it on the oldest and newest supported servers, 2.7.0 and 2.7.4. Use a
+ * throwaway project: it creates users, sends email and deletes the users it made.
+ * Setup and variables are in `.env.example`.
  *
  *   npm run build
  *   node --env-file=.env.verify scripts/verify-appwrite.mjs
  *
  * The report holds check names, results and Appwrite error types. It holds no
  * keys, secrets, addresses or user IDs.
+ *
+ * So far this has only been tried against `FakeAppwrite`, which lacks user tokens,
+ * deleting users, rate limits and passkey registration. No real server has checked
+ * its software passkey, so a failure there may be a fault in this script.
  */
 import 'reflect-metadata';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
@@ -470,7 +475,7 @@ async function main() {
     ...results.map((r) => `| ${r.title} | ${r.outcome} | ${r.note.replaceAll('|', '/')} |`),
     '',
   ].join('\n');
-  const file = `docs/plans/appwrite-${version.replace(/[^\w.-]/g, '_')}.md`;
+  const file = `appwrite-check-${version.replace(/[^\w.-]/g, '_')}.md`;
   await writeFile(file, report);
   console.log(`\n${summary}. Report: ${file}`);
   process.exit(count('FAIL') ? 1 : 0);
