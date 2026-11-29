@@ -12,9 +12,8 @@
  * The report holds check names, results and Appwrite error types. It holds no
  * keys, secrets, addresses or user IDs.
  *
- * So far this has only been tried against `FakeAppwrite`, which lacks user tokens,
- * deleting users, rate limits and passkey registration. No real server has checked
- * its software passkey, so a failure there may be a fault in this script.
+ * Every check has passed on Appwrite 2.7.4, the software passkey included. It
+ * hasn't been run on 2.7.0.
  */
 import 'reflect-metadata';
 import { createHash, generateKeyPairSync, randomBytes, sign } from 'node:crypto';
@@ -155,8 +154,10 @@ export async function verify({ options, email, appUrl, passkeyOrigin, ask, log =
     const link = await ask(`Paste the verification link sent to ${main.email}`);
     if (!link) return SKIPPED;
     const { userId, secret } = fromLink(link);
+    // Changed rather than lengthened: the secret is already as long as Appwrite accepts.
+    const wrong = secret.slice(0, -1) + (secret.endsWith('0') ? '1' : '0');
     await refused(
-      sessions.completeEmailVerification(browser().request(), { userId, secret: `${secret}x` }),
+      sessions.completeEmailVerification(browser().request(), { userId, secret: wrong }),
       'user_invalid_token',
     );
     await sessions.completeEmailVerification(browser().request(), { userId, secret });

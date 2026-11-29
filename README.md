@@ -503,8 +503,13 @@ The guard reads credentials from these places, in this order, and asks Appwrite 
 3. `Authorization: Bearer <JWT>` (only a JWT; other bearer tokens are ignored);
 4. the session cookie.
 
-Missing or invalid credentials get `401`. An unmet [access rule](#authorization) gets `403`. When
-Appwrite rejects credentials, the response names its error type in `appwriteType`.
+Missing or invalid credentials get `401`. An unmet [access rule](#authorization) gets `403`.
+
+Where Appwrite's error type tells a client something, the response names it in `appwriteType`, for
+example `user_jwt_invalid` or `user_more_factors_required`. An invalid, expired or deleted session
+has none: Appwrite treats it as a guest, and that error type (`general_unauthorized_scope`) also
+means a setup mistake, so the package doesn't pass it on. A blocked user isn't a `401`: the
+[exception filter](#exception-handling) answers `403` with `user_blocked`.
 
 ### Public and optional routes
 
@@ -1159,8 +1164,8 @@ To register, pass the `publicKey` from `register/start` to
 `PublicKeyCredential.parseCreationOptionsFromJSON()` and `navigator.credentials.create()`, then send
 `passkeyId` and `credential.toJSON()` to `register`.
 
-- **Setup:** set a relying party ID in the project's passkey policy, and add your web app's domain as
-  a platform.
+- **Setup:** turn on the **Passkey** auth method in your project (it's off in a new one), set a
+  relying party ID in the passkey policy, and add your web app's domain as a platform.
 - **Challenge:** it lives in an `HttpOnly` cookie for 5 minutes, works once and only in the browser
   that started it. Apps without cookies pass `{ cookie: false }` to both calls and send back the
   `challengeId` themselves.
@@ -1584,6 +1589,12 @@ AppwriteModule.forRoot({
   },
 });
 ```
+
+> **Hint** Appwrite can't call `localhost`: a webhook URL needs a public domain, and a self-hosted
+> server doesn't deliver to private addresses. While developing, use a tunnel with a public URL. Or,
+> on a development server only, point a domain at your machine inside the `appwrite-worker`
+> container (Docker's `extra_hosts`) and add that address to its `_APP_ALLOWED_INTERNAL_ADDRESSES`.
+> This lets Appwrite reach that address, so list nothing more than you need.
 
 ### Step 2: Keep the raw body
 
@@ -2054,9 +2065,9 @@ What the fake supports:
 
 ### Known limits
 
-- **Not yet checked on a real server:** the account flows are tested against the fake server and
-  designed from the source of Appwrite 2.7. `scripts/verify-appwrite.mjs` in the repository checks
-  them against a real one.
+- **Real servers:** the automated tests use the fake server. `scripts/verify-appwrite.mjs` in the
+  repository checks the account flows against a real one, and passes on Appwrite 2.7.4. It hasn't
+  been run on earlier 2.7 releases, and doesn't cover OAuth2.
 - **Per process:** the limits and the user cache aren't shared between instances. Appwrite's own limit
   on completing a recovery or verification does cover them all, unless the server runs with
   `_APP_OPTIONS_ABUSE=disabled`.
@@ -2084,6 +2095,7 @@ What the fake supports:
 | `there is no response to set cookies on`                      | In GraphQL, add `res` to the context. Or pass `{ cookie: false }`.                                         |
 | `"sessionCookieName" is false`                                | Pass `{ cookie: false }` to the sign-in method.                                                            |
 | `502` when a passkey sign-in starts                           | Set up passkeys in the project: a relying party ID and a web platform.                                     |
+| `502` when a user registers a passkey                         | Turn on the Passkey auth method in the project. It's off in a new one.                                     |
 | `@CurrentUser() needs AppwriteAuthGuard on this route`        | Register the guard as `APP_GUARD`, or add `@UseGuards(AppwriteAuthGuard)`.                                 |
 | `an admin client needs "apiKey"`                              | Set `apiKey` in the module options.                                                                        |
 | `the session has no secret`                                   | The API key is missing, or lacks the `sessions.write` scope.                                               |
