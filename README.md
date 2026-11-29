@@ -2068,9 +2068,10 @@ What the fake supports:
 
 ### Known limits
 
-- **Real servers:** the automated tests use the fake server. `scripts/verify-appwrite.mjs` in the
-  repository checks the account flows against a real one, and passes on Appwrite 2.7.4. It hasn't
-  been run on earlier 2.7 releases, and doesn't cover OAuth2.
+- **Real servers:** `npm test` uses the fake server. In the repository, `npm run test:integration`
+  (set up with `test/integration/.env.example`) and `scripts/verify-appwrite.mjs` run against a real
+  one. The script checks the account flows, and passes on Appwrite 2.7.4. It hasn't been run on
+  earlier 2.7 releases, and doesn't cover OAuth2.
 - **Caller's address:** self-hosted Appwrite 2.7.4 ignores the address that `trustProxy` sends, so
   sessions record the address your server calls from. The user agent does arrive. Appwrite Cloud
   hasn't been tested. The package's own limits use `req.ip` and aren't affected.

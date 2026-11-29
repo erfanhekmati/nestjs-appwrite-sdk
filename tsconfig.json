@@ -19,5 +19,5 @@
     "sourceMap": true,
     "outDir": "./dist"
   },
-  "include": ["src", "test", "vitest.config.ts"]
+  "include": ["src", "test", "vitest.config.ts", "vitest.integration.config.ts"]
 }
