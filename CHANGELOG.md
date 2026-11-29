@@ -33,6 +33,8 @@ All notable changes to this package. The format follows
 - `@AppwriteAdmin(Service)` builds a service with the API key for the current caller.
 - `@UserRow()` loads the row named in the request with the user's permissions.
 - `@PageQuery()` turns `limit` and `cursor` from the query string into Appwrite queries.
+- `@OnAppwriteEvent()`, `AppwriteEventsModule` and `AppwriteEventDispatcher` route webhook events
+  to methods.
 - `auth.session()` on the auth context loads the current session.
 - `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the

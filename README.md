@@ -8,7 +8,7 @@
 - **Server-side sign-in**: email and password, magic links and OTPs, OAuth2, and sign-out, with
   hardened cookies.
 - **Typed tables, transactions, pagination**, and file upload and download helpers.
-- **Webhook signature checks**, mapping of Appwrite errors to HTTP errors, retries, tracing hooks
+- **Webhook signature checks** and event routing, mapping of Appwrite errors to HTTP errors, retries, tracing hooks
   and a Terminus health check.
 - **Test helpers**: an offline testing module and an in-memory fake Appwrite server.
 
@@ -802,6 +802,60 @@ explanation.
 Appwrite sends no timestamp, so someone who captures a delivery can replay it. Make handlers
 idempotent, for example by remembering the payload's `$id` and `$updatedAt`.
 `signAppwriteWebhook(url, body, key)` computes a signature for your own tests.
+
+### Routing events to methods
+
+Instead of checking event names in the route, mark service methods with `@OnAppwriteEvent()` and
+pass each delivery to `AppwriteEventDispatcher`:
+
+```ts
+import { Controller, Injectable, Module, Post } from '@nestjs/common';
+import {
+  AppwriteEventDispatcher,
+  AppwriteEventsModule,
+  AppwriteWebhook,
+  type AppwriteWebhookEvent,
+  OnAppwriteEvent,
+  WebhookEvent,
+} from 'nestjs-appwrite-sdk';
+
+@Injectable()
+export class NotesListener {
+  @OnAppwriteEvent('databases.main.tables.notes.rows.*.create')
+  async onCreate(event: AppwriteWebhookEvent<Note>) {}
+
+  @OnAppwriteEvent('users.*.create', 'users.*.delete')
+  onUser(event: AppwriteWebhookEvent) {}
+}
+
+@Controller('hooks')
+export class EventsController {
+  constructor(private readonly events: AppwriteEventDispatcher) {}
+
+  @Post('appwrite')
+  @AppwriteWebhook() // the webhook named "default" in the `webhooks` option
+  receive(@WebhookEvent() event: AppwriteWebhookEvent) {
+    return this.events.dispatch(event);
+  }
+}
+
+@Module({
+  imports: [AppwriteEventsModule],
+  controllers: [EventsController],
+  providers: [NotesListener],
+})
+export class EventsModule {}
+```
+
+- A pattern matches a whole event, segment by segment. `*` stands for any one segment.
+- Each matching method runs once per delivery, even when several events or patterns match it.
+- Matching methods run at the same time. The dispatcher waits for all of them, logs the ones that
+  fail, and then throws, so the route answers `500`.
+- Handlers are found in every module, in providers and controllers. They must be singletons; a
+  request or transient scope stops the app at startup.
+- Only the route calls the handlers. Pass the dispatcher nothing but verified events.
+- A delivery can arrive again, so make handlers idempotent. The payload isn't validated, whatever
+  type you give it.
 
 ## Errors
 

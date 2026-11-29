@@ -90,6 +90,11 @@ export {
   isRetryableError,
 } from './client/resilience.js';
 export {
+  AppwriteEventDispatcher,
+  AppwriteEventsModule,
+  OnAppwriteEvent,
+} from './webhooks/appwrite-events.js';
+export {
   AppwriteWebhook,
   type AppwriteWebhookEvent,
   AppwriteWebhookGuard,
