@@ -12,7 +12,7 @@ import {
   AppwriteAuthService,
   isMfaPending,
 } from './appwrite-auth.service.js';
-import { requestFromContext } from './request-context.js';
+import { requestFromContext, requestParam } from './request-context.js';
 import type { RequestLike } from '../client/request-credentials.js';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
 import { isAppwriteId } from '../permissions.js';
@@ -240,20 +240,7 @@ async function requireRecentSignIn(auth: AppwriteAuthContext, minutes: number): 
 }
 
 function teamIdFrom(context: ExecutionContext, param: string): string {
-  const type = context.getType<string>();
-  const source: unknown =
-    type === 'http'
-      ? context.switchToHttp().getRequest<{ params?: unknown }>().params
-      : type === 'graphql'
-        ? context.getArgByIndex(1)
-        : context.switchToWs().getData();
-  const present = typeof source === 'object' && source !== null && Object.hasOwn(source, param);
-  if (!present && type === 'http') {
-    throw new Error(
-      `nestjs-appwrite-sdk: @RequireTeamFromParam('${param}') found no ":${param}" in the route.`,
-    );
-  }
-  const value = present ? (source as Record<string, unknown>)[param] : undefined;
+  const value = requestParam(context, param, 'RequireTeamFromParam');
   if (!isAppwriteId(value)) {
     throw new ForbiddenException('You do not have access to this resource');
   }

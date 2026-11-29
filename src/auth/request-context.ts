@@ -70,3 +70,26 @@ export function requestFromContext(context: ExecutionContext): RequestTarget | n
 
   return null;
 }
+
+/**
+ * A value the caller put in the request: a route parameter (HTTP), a top-level
+ * argument (GraphQL) or a field of the message (WebSocket).
+ *
+ * @throws Error when an HTTP route has no such parameter, which is a setup mistake
+ */
+export function requestParam(context: ExecutionContext, name: string, decorator: string): unknown {
+  const type = context.getType<string>();
+  const source: unknown =
+    type === 'http'
+      ? context.switchToHttp().getRequest<{ params?: unknown }>().params
+      : type === 'graphql'
+        ? context.getArgByIndex(1)
+        : context.switchToWs().getData();
+  if (typeof source === 'object' && source !== null && Object.hasOwn(source, name)) {
+    return (source as Record<string, unknown>)[name];
+  }
+  if (type === 'http') {
+    throw new Error(`nestjs-appwrite-sdk: @${decorator}() found no ":${name}" in the route.`);
+  }
+  return undefined;
+}

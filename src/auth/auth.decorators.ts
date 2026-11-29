@@ -1,10 +1,17 @@
-import { type ExecutionContext, SetMetadata, createParamDecorator } from '@nestjs/common';
+import {
+  type ExecutionContext,
+  NotFoundException,
+  SetMetadata,
+  createParamDecorator,
+} from '@nestjs/common';
 import 'reflect-metadata';
 import { type Client, type Models, TablesDB } from 'node-appwrite';
 import { TableRepository } from '../tables/table-repository.js';
 import type { AppwriteServiceClass } from '../appwrite.constants.js';
 import type { AppwriteAuthContext } from './appwrite-auth.service.js';
-import { requestFromContext } from './request-context.js';
+import { requestFromContext, requestParam } from './request-context.js';
+import { isAppwriteException, toHttpException } from '../errors/appwrite-exception.utils.js';
+import { isAppwriteId } from '../permissions.js';
 
 export const APPWRITE_PUBLIC_KEY = 'nestjs-appwrite-sdk:public';
 export const APPWRITE_OPTIONAL_AUTH_KEY = 'nestjs-appwrite-sdk:optional-auth';
@@ -197,5 +204,49 @@ const UserTableDecorator = createParamDecorator(
     return client
       ? new TableRepository(new TablesDB(client), table.databaseId, table.tableId)
       : undefined;
+  },
+);
+
+interface RowTarget {
+  databaseId: string;
+  tableId: string;
+  param: string;
+}
+
+/**
+ * The row whose ID is in the request, read with the user's permissions:
+ * `@UserRow('main', 'notes') note: Note`. `param` names a route parameter,
+ * GraphQL argument or message field. A row the user can't see gives `404`.
+ * `undefined` for guests.
+ */
+export function UserRow(databaseId: string, tableId: string, param = 'id'): ParameterDecorator {
+  if (!databaseId || !tableId || !param) {
+    throw new Error(
+      'nestjs-appwrite-sdk: @UserRow() needs a databaseId, a tableId and a parameter name.',
+    );
+  }
+  return UserRowDecorator({ databaseId, tableId, param });
+}
+
+const UserRowDecorator = createParamDecorator(
+  async ({ databaseId, tableId, param }: RowTarget, ctx: ExecutionContext) => {
+    const client = contextFrom(ctx, 'UserRow')?.client;
+    if (!client) return undefined;
+    const rowId = requestParam(ctx, param, 'UserRow');
+    if (!isAppwriteId(rowId)) {
+      // Answers as Appwrite does for a row that doesn't exist.
+      throw new NotFoundException({
+        statusCode: 404,
+        error: 'Not Found',
+        message: 'Row with the requested ID could not be found.',
+        appwriteType: 'row_not_found',
+      });
+    }
+    try {
+      return await new TablesDB(client).getRow({ databaseId, tableId, rowId });
+    } catch (error) {
+      // Mapped here so a missing row is a 404 without AppwriteExceptionFilter.
+      throw isAppwriteException(error) ? toHttpException(error) : error;
+    }
   },
 );

@@ -3,6 +3,8 @@ export {
   type ItemOf,
   type ListAllOptions,
   type PageFetcher,
+  PageQuery,
+  type PageQueryOptions,
   type PaginateOptions,
   listAll,
   paginate,
@@ -79,6 +81,7 @@ export {
 } from './session/cookies.js';
 
 export { AppwriteClientFactory } from './client/appwrite-client.factory.js';
+export { AppwriteAdmin } from './client/appwrite-admin.decorator.js';
 export { isCrossOriginRequest } from './client/cross-origin.js';
 export {
   type AppwriteCallInfo,
@@ -125,6 +128,7 @@ export {
   RequireVerifiedEmail,
   type TeamParamRequirement,
   type TeamRequirement,
+  UserRow,
   UserTable,
   getAppwriteAuthContext,
 } from './auth/auth.decorators.js';

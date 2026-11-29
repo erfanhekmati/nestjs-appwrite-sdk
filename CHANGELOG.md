@@ -30,6 +30,9 @@ All notable changes to this package. The format follows
 - `@RequireTeamFromParam()` checks membership of a team named by the request.
 - `@RequireRecentSignIn()` asks for a fresh session before sensitive actions.
 - `@DenyAnonymous()` refuses anonymous accounts.
+- `@AppwriteAdmin(Service)` builds a service with the API key for the current caller.
+- `@UserRow()` loads the row named in the request with the user's permissions.
+- `@PageQuery()` turns `limit` and `cursor` from the query string into Appwrite queries.
 - `auth.session()` on the auth context loads the current session.
 - `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the

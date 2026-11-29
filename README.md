@@ -187,6 +187,37 @@ released. These services share one client that carries the API key, so they act 
 project's rights, not the user's. To act as the user, see
 [`@AppwriteSession()`](#reading-the-user-in-a-route).
 
+### A service for the current caller
+
+Services from `forFeature()` are shared, so Appwrite sees your server as the device. For routes
+that create a session or send a message, `@AppwriteAdmin()` builds the service per request, with the
+API key plus the caller's user agent (and IP with `trustProxy`):
+
+```ts
+import { Body, Controller, Post } from '@nestjs/common';
+import { Account, ID } from 'node-appwrite';
+import { AppwriteAdmin, Public } from 'nestjs-appwrite-sdk';
+
+@Controller('auth')
+export class OtpController {
+  @Public()
+  @Post('otp/send')
+  async send(@AppwriteAdmin(Account) account: Account, @Body() body: { email: string }) {
+    const token = await account.createEmailToken({ userId: ID.unique(), email: body.email });
+    return { userId: token.userId }; // never return token.secret
+  }
+}
+```
+
+Pass a connection name as the second argument to use another project.
+
+> **This service has the project's rights.** No user permissions apply, and the decorator
+> authenticates nobody. It also skips the [cross-origin check](#cross-origin-protection), so don't
+> act on a session cookie in such a route unless the guard checks it too. Rate-limit public routes.
+> To act as the signed-in user, use [`@AppwriteSession()`](#reading-the-user-in-a-route).
+
+### Building clients yourself
+
 `AppwriteClientFactory` builds clients directly:
 
 | Method                         | Client                                                                                                       |
@@ -284,8 +315,22 @@ export class NotesController {
 }
 ```
 
-`@UserTable('main', 'notes')` gives you a [`TableRepository`](#tables) that acts as the user. All of
-these throw a clear error if the guard didn't run on the route.
+`@UserTable('main', 'notes')` gives you a [`TableRepository`](#tables) that acts as the user, and
+`@UserRow()` loads the row the request names:
+
+```ts
+@Get(':id')
+one(@UserRow('main', 'notes') note: Note) {
+  return note;
+}
+```
+
+The row ID comes from `id`, or the name you pass as the third argument: a route parameter (HTTP), a
+top-level argument (GraphQL) or a message field (WebSocket). It is read with the user's
+permissions, so a row they can't see gives `404`, as does a malformed ID. Guests on
+`@OptionalAuth()` routes get `undefined`.
+
+All of these throw a clear error if the guard didn't run on the route.
 
 ### A team from the request
 
@@ -622,6 +667,26 @@ const rows = await listAll(
 filling memory as a table grows. Keep the query order stable, since the cursor is the last item of
 each page.
 
+### Pages from the query string
+
+`@PageQuery()` turns `?limit=20&cursor=<last row ID>` into Appwrite queries:
+
+```ts
+@Get()
+list(
+  @UserTable('main', 'notes') notes: TableRepository<Note>,
+  @PageQuery({ defaultLimit: 25, max: 100 }) page: string[],
+) {
+  return notes.list([Query.orderDesc('$createdAt'), ...page]);
+}
+```
+
+- A `limit` above `max` is lowered to `max`. Without one, `defaultLimit` applies (25 and 100 unless
+  you change them).
+- A bad `limit` or `cursor` gets `400`.
+- Nothing else in the query string is read, so clients can't add Appwrite queries of their own.
+- It works for HTTP only.
+
 ## Files
 
 ```ts
@@ -863,6 +928,9 @@ const moduleRef = await Test.createTestingModule({
   .useValue({ list: vi.fn().mockResolvedValue({ total: 0, users: [] }) })
   .compile();
 ```
+
+Services from `@AppwriteAdmin()` and `@AppwriteSession()` are built per request, so
+`overrideProvider()` doesn't replace them. Test those routes with `FakeAppwrite`.
 
 Pass `user: null` to make every request a guest. Leave `user` out to read credentials as usual.
 `createMockUser()`, `createMockMembership()` and `createMockSession()` build complete model objects.

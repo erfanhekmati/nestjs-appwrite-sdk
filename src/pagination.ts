@@ -1,4 +1,6 @@
+import { BadRequestException, type ExecutionContext, createParamDecorator } from '@nestjs/common';
 import { Query } from 'node-appwrite';
+import { isAppwriteId } from './permissions.js';
 
 /** Element type of a list response, e.g. `Row` for `RowList<Row>`. */
 export type ItemOf<Page> = {
@@ -72,3 +74,52 @@ export async function listAll<Page extends { total: number }>(
   }
   return all;
 }
+
+export interface PageQueryOptions {
+  /** Rows when the client names no `limit`. Defaults to 25, or `max` if lower. */
+  defaultLimit?: number;
+  /** A higher `limit` is lowered to this. Defaults to 100. */
+  max?: number;
+}
+
+/**
+ * Appwrite queries for one page, from `?limit=20&cursor=<last row ID>`. Only
+ * those two are read, so a client can't add queries of its own. HTTP only.
+ *
+ * @example
+ * list(@PageQuery({ max: 50 }) page: string[]) {
+ *   return this.notes.list([Query.orderDesc('$createdAt'), ...page]);
+ * }
+ */
+export function PageQuery(options: PageQueryOptions = {}): ParameterDecorator {
+  const max = options.max ?? 100;
+  const defaultLimit = options.defaultLimit ?? Math.min(25, max);
+  if (![max, defaultLimit].every((n) => Number.isInteger(n) && n >= 1) || defaultLimit > max) {
+    throw new Error(
+      'nestjs-appwrite-sdk: @PageQuery() needs positive integers, with "defaultLimit" no higher than "max".',
+    );
+  }
+  return PageQueryDecorator({ defaultLimit, max });
+}
+
+const PageQueryDecorator = createParamDecorator(
+  ({ defaultLimit, max }: Required<PageQueryOptions>, ctx: ExecutionContext): string[] => {
+    if (ctx.getType() !== 'http') {
+      throw new Error('nestjs-appwrite-sdk: @PageQuery() reads HTTP query strings only.');
+    }
+    const { limit, cursor } =
+      ctx.switchToHttp().getRequest<{ query?: Record<string, unknown> }>().query ?? {};
+    // A repeated parameter arrives as an array, which both checks refuse.
+    if (limit !== undefined && !(typeof limit === 'string' && /^[1-9]\d*$/.test(limit))) {
+      throw new BadRequestException('"limit" must be a positive integer');
+    }
+    if (cursor !== undefined && !isAppwriteId(cursor)) {
+      throw new BadRequestException('"cursor" must be a row ID');
+    }
+    const queries = [
+      Query.limit(limit === undefined ? defaultLimit : Math.min(Number(limit), max)),
+    ];
+    if (cursor !== undefined) queries.push(Query.cursorAfter(cursor));
+    return queries;
+  },
+);
