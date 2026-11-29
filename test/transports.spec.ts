@@ -1,7 +1,7 @@
 import { ForbiddenException, type ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { resolveAppwriteOptions } from '../src/appwrite.options.js';
+import { resolveAppwriteOptions } from '../src/core/appwrite.options.js';
 import {
   AppwriteAuthGuard,
   AllowPendingMfa,

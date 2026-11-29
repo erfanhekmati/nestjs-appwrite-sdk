@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { resolveAppwriteOptions } from '../src/appwrite.options.js';
+import { resolveAppwriteOptions } from '../src/core/appwrite.options.js';
 import {
   type AppwriteCredentials,
   type AppwriteInstrumentation,

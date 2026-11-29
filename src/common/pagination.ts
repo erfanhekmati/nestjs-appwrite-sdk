@@ -1,6 +1,6 @@
 import { BadRequestException, type ExecutionContext, createParamDecorator } from '@nestjs/common';
 import { Query } from 'node-appwrite';
-import { isAppwriteId } from './permissions.js';
+import { isAppwriteId } from './ids.js';
 
 /** Element type of a list response, e.g. `Row` for `RowList<Row>`. */
 export type ItemOf<Page> = {

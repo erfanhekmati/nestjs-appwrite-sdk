@@ -10,10 +10,10 @@ import {
   createParamDecorator,
 } from '@nestjs/common';
 import { ModuleRef, Reflector } from '@nestjs/core';
-import { DEFAULT_CONNECTION, getAppwriteOptionsToken } from '../appwrite.constants.js';
-import type { ResolvedAppwriteOptions } from '../appwrite.options.js';
+import { DEFAULT_CONNECTION, getAppwriteOptionsToken } from '../core/appwrite.constants.js';
+import type { ResolvedAppwriteOptions } from '../core/appwrite.options.js';
 import { Public } from '../auth/auth.decorators.js';
-import { type RequestLike, readHeader } from '../client/request-credentials.js';
+import { type RequestLike, readHeader } from '../http/request-credentials.js';
 
 const WEBHOOK_KEY = 'nestjs-appwrite-sdk:webhook';
 const WEBHOOK_EVENT = Symbol.for('nestjs-appwrite-sdk:webhook-event');

@@ -10,23 +10,23 @@ import {
   type AppwriteRetryOptions,
   type ResolvedRetryOptions,
   resolveRetryOptions,
-} from './client/resilience.js';
+} from '../client/resilience.js';
 import {
   type AccountLimitOptions,
   type ResolvedAccountLimit,
   resolveAccountLimit,
-} from './session/account-limiter.js';
+} from '../session/rate-limit/account-limiter.js';
 import {
   type ResolvedSignInLimit,
   type SignInLimitOptions,
   resolveSignInLimit,
-} from './session/attempt-limiter.js';
+} from '../session/rate-limit/attempt-limiter.js';
 import {
   type AppwriteCookieOptions,
   type ResolvedCookieOptions,
   isValidCookieName,
   resolveCookieOptions,
-} from './session/cookies.js';
+} from '../http/cookies.js';
 
 export interface AppwriteAuthOptions {
   /**

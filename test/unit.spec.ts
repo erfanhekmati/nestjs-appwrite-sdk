@@ -1,7 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { AppwriteException } from 'node-appwrite';
 import { describe, expect, it } from 'vitest';
-import { insecureTransportWarnings, resolveAppwriteOptions } from '../src/appwrite.options.js';
+import { insecureTransportWarnings, resolveAppwriteOptions } from '../src/core/appwrite.options.js';
 import { UserCache } from '../src/auth/user-cache.js';
 import {
   APPWRITE_SERVER_SETUP_ERROR_TYPES,

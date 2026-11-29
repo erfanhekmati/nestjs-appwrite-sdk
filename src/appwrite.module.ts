@@ -7,7 +7,7 @@ import {
   getAppwriteOptionsToken,
   getAppwriteServiceToken,
   getAppwriteTableToken,
-} from './appwrite.constants.js';
+} from './core/appwrite.constants.js';
 import {
   type AppwriteConnectionOptions,
   type AppwriteModuleAsyncOptions,
@@ -16,7 +16,7 @@ import {
   type ResolvedAppwriteOptions,
   insecureTransportWarnings,
   resolveAppwriteOptions,
-} from './appwrite.options.js';
+} from './core/appwrite.options.js';
 import { createConnectionProviders } from './appwrite.providers.js';
 import { TableRepository } from './tables/table-repository.js';
 

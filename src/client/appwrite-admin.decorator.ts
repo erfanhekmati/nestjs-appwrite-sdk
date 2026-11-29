@@ -11,10 +11,10 @@ import {
   type AppwriteServiceClass,
   DEFAULT_CONNECTION,
   getAppwriteClientFactoryToken,
-} from '../appwrite.constants.js';
-import { requestFromContext } from '../auth/request-context.js';
+} from '../core/appwrite.constants.js';
+import { requestFromContext } from '../http/request-context.js';
 import type { AppwriteClientFactory } from './appwrite-client.factory.js';
-import type { RequestLike } from './request-credentials.js';
+import type { RequestLike } from '../http/request-credentials.js';
 
 const CallerRequest = createParamDecorator(
   (_: unknown, ctx: ExecutionContext) => requestFromContext(ctx)?.request,

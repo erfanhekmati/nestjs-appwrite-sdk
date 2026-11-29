@@ -1,5 +1,5 @@
 import type { Models } from 'node-appwrite';
-import type { RequestLike } from '../client/request-credentials.js';
+import type { RequestLike } from '../http/request-credentials.js';
 import type {
   AppwriteSessionService,
   EmailConfirmation,
@@ -14,7 +14,7 @@ import type {
   TokenSignIn,
   VerificationLink,
 } from './appwrite-session.service.js';
-import type { ResponseLike } from './cookies.js';
+import type { ResponseLike } from '../http/cookies.js';
 
 export interface FlowOptions {
   /**

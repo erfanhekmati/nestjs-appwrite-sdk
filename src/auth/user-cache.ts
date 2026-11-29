@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Models } from 'node-appwrite';
-import type { AppwriteCredentials } from '../client/request-credentials.js';
+import type { AppwriteCredentials } from '../http/request-credentials.js';
 
 /** TTL cache of verified users, keyed by a hash of the credentials, never the secret. */
 export class UserCache {

@@ -1,12 +1,12 @@
 import { HttpException } from '@nestjs/common';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { resolveAppwriteOptions } from '../src/appwrite.options.js';
+import { resolveAppwriteOptions } from '../src/core/appwrite.options.js';
 import { AppwriteModule } from '../src/index.js';
 import {
   type AccountLimitOptions,
   AccountLimiter,
   resolveAccountLimit,
-} from '../src/session/account-limiter.js';
+} from '../src/session/rate-limit/account-limiter.js';
 
 const options = { endpoint: 'https://cloud.appwrite.io/v1', projectId: 'p' };
 

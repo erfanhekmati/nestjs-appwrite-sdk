@@ -1,7 +1,7 @@
 import { Injectable, Logger, Module } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import { HealthIndicatorService, TerminusModule } from '@nestjs/terminus';
-import { DEFAULT_CONNECTION, getAppwriteClientFactoryToken } from '../appwrite.constants.js';
+import { DEFAULT_CONNECTION, getAppwriteClientFactoryToken } from '../core/appwrite.constants.js';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
 
 export interface AppwritePingCheckOptions {

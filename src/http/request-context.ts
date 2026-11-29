@@ -1,6 +1,6 @@
 import type { ExecutionContext } from '@nestjs/common';
-import type { RequestHeaders, RequestLike } from '../client/request-credentials.js';
-import type { ResponseLike } from '../session/cookies.js';
+import type { RequestHeaders, RequestLike } from './request-credentials.js';
+import type { ResponseLike } from './cookies.js';
 
 export interface RequestTarget {
   request: RequestLike;

@@ -12,10 +12,10 @@ import {
   AppwriteAuthService,
   isMfaPending,
 } from './appwrite-auth.service.js';
-import { requestFromContext, requestParam } from './request-context.js';
-import type { RequestLike } from '../client/request-credentials.js';
+import { requestFromContext, requestParam } from '../http/request-context.js';
+import type { RequestLike } from '../http/request-credentials.js';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
-import { isAppwriteId } from '../permissions.js';
+import { isAppwriteId } from '../common/ids.js';
 import {
   APPWRITE_DENY_ANONYMOUS_KEY,
   APPWRITE_LABELS_KEY,

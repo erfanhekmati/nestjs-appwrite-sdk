@@ -1,7 +1,10 @@
 import type { ExecutionContext, PipeTransform } from '@nestjs/common';
 import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { type AppwriteModuleOptions, resolveAppwriteOptions } from '../src/appwrite.options.js';
+import {
+  type AppwriteModuleOptions,
+  resolveAppwriteOptions,
+} from '../src/core/appwrite.options.js';
 import {
   AppwriteAuthService,
   AppwriteClientFactory,

@@ -7,12 +7,12 @@ import {
   createParamDecorator,
   mixin,
 } from '@nestjs/common';
-import { DEFAULT_CONNECTION, getAppwriteSessionServiceToken } from '../appwrite.constants.js';
-import { requestFromContext, responseFromContext } from '../auth/request-context.js';
-import type { RequestLike } from '../client/request-credentials.js';
+import { DEFAULT_CONNECTION, getAppwriteSessionServiceToken } from '../core/appwrite.constants.js';
+import { requestFromContext, responseFromContext } from '../http/request-context.js';
+import type { RequestLike } from '../http/request-credentials.js';
 import type { AppwriteSessionService } from './appwrite-session.service.js';
 import { bindAuthFlow } from './auth-flow.js';
-import type { ResponseLike } from './cookies.js';
+import type { ResponseLike } from '../http/cookies.js';
 
 interface FlowTarget {
   request: RequestLike;

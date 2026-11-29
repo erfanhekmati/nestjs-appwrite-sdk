@@ -25,7 +25,7 @@ import {
   appendSetCookie,
   serializeCookie,
 } from '../src/index.js';
-import { resolveCookieOptions } from '../src/session/cookies.js';
+import { resolveCookieOptions } from '../src/http/cookies.js';
 import { FakeAppwrite } from '../src/testing/index.js';
 
 @Controller('auth')
@@ -323,7 +323,7 @@ describe('cookies', () => {
 
 describe('AttemptLimiter', () => {
   it('blocks after maxFailures, per account and per IP, until the window ends', async () => {
-    const { AttemptLimiter } = await import('../src/session/attempt-limiter.js');
+    const { AttemptLimiter } = await import('../src/session/rate-limit/attempt-limiter.js');
     let now = 0;
     const limiter = new AttemptLimiter(
       { enabled: true, maxFailures: 2, windowMs: 1000 },
@@ -343,7 +343,7 @@ describe('AttemptLimiter', () => {
   });
 
   it('counts an account across addresses only when asked to', async () => {
-    const { AttemptLimiter } = await import('../src/session/attempt-limiter.js');
+    const { AttemptLimiter } = await import('../src/session/rate-limit/attempt-limiter.js');
     const limiter = new AttemptLimiter({ enabled: true, maxFailures: 1, windowMs: 1000 });
     expect(limiter.reserve('1.1.1.1', 'a', { perAccount: true }).allowed).toBe(true);
     expect(limiter.reserve('2.2.2.2', 'a', { perAccount: true }).allowed).toBe(false);
@@ -351,7 +351,7 @@ describe('AttemptLimiter', () => {
   });
 
   it('takes an attempt back once, and never out of a later window', async () => {
-    const { AttemptLimiter } = await import('../src/session/attempt-limiter.js');
+    const { AttemptLimiter } = await import('../src/session/rate-limit/attempt-limiter.js');
     let now = 0;
     const limiter = new AttemptLimiter(
       { enabled: true, maxFailures: 2, windowMs: 1000 },
@@ -378,7 +378,7 @@ describe('AttemptLimiter', () => {
 
   it('can be turned off', async () => {
     const { AttemptLimiter, resolveSignInLimit } =
-      await import('../src/session/attempt-limiter.js');
+      await import('../src/session/rate-limit/attempt-limiter.js');
     const limiter = new AttemptLimiter(resolveSignInLimit(false, 'test'));
     for (let i = 0; i < 100; i++) {
       expect(limiter.reserve('ip', 'a', { perAccount: true }).allowed).toBe(true);

@@ -1,13 +1,13 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Client } from 'node-appwrite';
-import type { ResolvedAppwriteOptions } from '../appwrite.options.js';
-import { isCrossOriginRequest } from './cross-origin.js';
+import type { ResolvedAppwriteOptions } from '../core/appwrite.options.js';
+import { isCrossOriginRequest } from '../http/cross-origin.js';
 import { addResilience } from './resilience.js';
 import {
   type AppwriteCredentials,
   type RequestLike,
   findCredentials,
-} from './request-credentials.js';
+} from '../http/request-credentials.js';
 
 /**
  * Builds clients for one connection. Clients are just headers, so create one

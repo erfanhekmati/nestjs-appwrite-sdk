@@ -7,8 +7,8 @@ import {
   getAppwriteClientToken,
   getAppwriteOptionsToken,
   getAppwriteSessionServiceToken,
-} from './appwrite.constants.js';
-import type { ResolvedAppwriteOptions } from './appwrite.options.js';
+} from './core/appwrite.constants.js';
+import type { ResolvedAppwriteOptions } from './core/appwrite.options.js';
 import { AppwriteAuthService } from './auth/appwrite-auth.service.js';
 import { AppwriteClientFactory } from './client/appwrite-client.factory.js';
 import { AppwriteSessionService } from './session/appwrite-session.service.js';

@@ -7,11 +7,11 @@ import {
 import 'reflect-metadata';
 import { type Client, type Models, TablesDB } from 'node-appwrite';
 import { TableRepository } from '../tables/table-repository.js';
-import type { AppwriteServiceClass } from '../appwrite.constants.js';
+import type { AppwriteServiceClass } from '../core/appwrite.constants.js';
 import type { AppwriteAuthContext } from './appwrite-auth.service.js';
-import { requestFromContext, requestParam } from './request-context.js';
+import { requestFromContext, requestParam } from '../http/request-context.js';
 import { isAppwriteException, toHttpException } from '../errors/appwrite-exception.utils.js';
-import { isAppwriteId } from '../permissions.js';
+import { isAppwriteId } from '../common/ids.js';
 
 export const APPWRITE_PUBLIC_KEY = 'nestjs-appwrite-sdk:public';
 export const APPWRITE_OPTIONAL_AUTH_KEY = 'nestjs-appwrite-sdk:optional-auth';

@@ -8,14 +8,14 @@ export {
   type PaginateOptions,
   listAll,
   paginate,
-} from './pagination.js';
+} from './common/pagination.js';
 export {
   type PermissionOptions,
   ownerPermissions,
   publicReadPermissions,
   signedInReadPermissions,
   teamPermissions,
-} from './permissions.js';
+} from './common/permissions.js';
 export {
   type RowCreateOptions,
   type RowData,
@@ -45,7 +45,7 @@ export {
   type AppwriteModuleOptions,
   type AppwriteOptionsFactory,
   type ResolvedAppwriteOptions,
-} from './appwrite.options.js';
+} from './core/appwrite.options.js';
 export {
   type AppwriteServiceClass,
   DEFAULT_CONNECTION,
@@ -56,7 +56,7 @@ export {
   getAppwriteServiceToken,
   getAppwriteSessionServiceToken,
   getAppwriteTableToken,
-} from './appwrite.constants.js';
+} from './core/appwrite.constants.js';
 export {
   InjectAppwrite,
   InjectAppwriteAuth,
@@ -65,7 +65,7 @@ export {
   InjectAppwriteOptions,
   InjectAppwriteSessions,
   InjectTable,
-} from './appwrite.decorators.js';
+} from './core/appwrite.decorators.js';
 
 export {
   AppwriteSessionService,
@@ -88,11 +88,11 @@ export {
   type ResponseLike,
   appendSetCookie,
   serializeCookie,
-} from './session/cookies.js';
+} from './http/cookies.js';
 
 export { AppwriteClientFactory } from './client/appwrite-client.factory.js';
 export { AppwriteAdmin } from './client/appwrite-admin.decorator.js';
-export { isCrossOriginRequest } from './client/cross-origin.js';
+export { isCrossOriginRequest } from './http/cross-origin.js';
 export {
   type AppwriteCallInfo,
   type AppwriteInstrumentation,
@@ -119,7 +119,7 @@ export {
   extractCredentials,
   findCredentials,
   readCookie,
-} from './client/request-credentials.js';
+} from './http/request-credentials.js';
 
 export {
   type AppwriteAuthContext,

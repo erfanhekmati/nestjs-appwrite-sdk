@@ -1,7 +1,7 @@
 import { type DynamicModule, Module } from '@nestjs/common';
 import { Client, type Models } from 'node-appwrite';
-import { DEFAULT_CONNECTION, getAppwriteOptionsToken } from '../appwrite.constants.js';
-import { type AppwriteModuleOptions, resolveAppwriteOptions } from '../appwrite.options.js';
+import { DEFAULT_CONNECTION, getAppwriteOptionsToken } from '../core/appwrite.constants.js';
+import { type AppwriteModuleOptions, resolveAppwriteOptions } from '../core/appwrite.options.js';
 import { createConnectionProviders } from '../appwrite.providers.js';
 import {
   type AppwriteAuthContext,
@@ -9,7 +9,7 @@ import {
   createAuthContext,
 } from '../auth/appwrite-auth.service.js';
 import { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
-import type { AppwriteCredentials } from '../client/request-credentials.js';
+import type { AppwriteCredentials } from '../http/request-credentials.js';
 import { createMockMembership, createMockSession, createMockUser } from './mocks.js';
 
 const OFFLINE_MESSAGE =

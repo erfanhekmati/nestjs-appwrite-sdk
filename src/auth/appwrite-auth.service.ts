@@ -1,13 +1,13 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { Account, type Client, type Models, Project, Users } from 'node-appwrite';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
-import type { AppwriteCredentials, RequestLike } from '../client/request-credentials.js';
+import type { AppwriteCredentials, RequestLike } from '../http/request-credentials.js';
 import {
   APPWRITE_SERVER_SETUP_ERROR_TYPES,
   type AppwriteExceptionLike,
   isAppwriteException,
 } from '../errors/appwrite-exception.utils.js';
-import { listAll } from '../pagination.js';
+import { listAll } from '../common/pagination.js';
 import { UserCache } from './user-cache.js';
 
 /** The verified caller of a request. */

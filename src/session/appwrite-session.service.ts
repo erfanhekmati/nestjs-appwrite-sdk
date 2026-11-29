@@ -12,21 +12,21 @@ import {
 } from 'node-appwrite';
 import type { AppwriteAuthService } from '../auth/appwrite-auth.service.js';
 import type { AppwriteClientFactory } from '../client/appwrite-client.factory.js';
-import { isCrossOriginRequest } from '../client/cross-origin.js';
+import { isCrossOriginRequest } from '../http/cross-origin.js';
 import {
   type RequestLike,
   findCredentials,
   readCookie,
   readHeader,
-} from '../client/request-credentials.js';
+} from '../http/request-credentials.js';
 import {
   APPWRITE_SERVER_SETUP_ERROR_TYPES,
   isAppwriteException,
 } from '../errors/appwrite-exception.utils.js';
-import { AccountLimiter } from './account-limiter.js';
-import { AttemptLimiter, type Reservation } from './attempt-limiter.js';
-import { type ResponseLike, appendSetCookie, serializeCookie } from './cookies.js';
-import { tooManyRequests } from './fixed-windows.js';
+import { AccountLimiter } from './rate-limit/account-limiter.js';
+import { AttemptLimiter, type Reservation } from './rate-limit/attempt-limiter.js';
+import { type ResponseLike, appendSetCookie, serializeCookie } from '../http/cookies.js';
+import { tooManyRequests } from './rate-limit/fixed-windows.js';
 
 /** Upper bound on the time between OAuth2 redirect and callback. */
 const OAUTH_STATE_TTL_SECONDS = 600;

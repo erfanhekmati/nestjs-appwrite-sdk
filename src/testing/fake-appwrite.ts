@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Models } from 'node-appwrite';
-import type { AppwriteModuleOptions } from '../appwrite.options.js';
+import type { AppwriteModuleOptions } from '../core/appwrite.options.js';
 import { createMockMembership, createMockSession, createMockUser } from './mocks.js';
 
 /** Header names are lower-cased, as Node.js delivers them. */

@@ -1,6 +1,11 @@
 import { type Client, ID, type Models, Query, TablesDB } from 'node-appwrite';
 import { isAppwriteException } from '../errors/appwrite-exception.utils.js';
-import { type ListAllOptions, type PaginateOptions, listAll, paginate } from '../pagination.js';
+import {
+  type ListAllOptions,
+  type PaginateOptions,
+  listAll,
+  paginate,
+} from '../common/pagination.js';
 
 /** A row's own columns, without Appwrite's `$` system fields. */
 export type RowData<Row extends Models.Row> = Row extends Models.DefaultRow

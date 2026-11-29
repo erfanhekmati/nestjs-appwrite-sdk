@@ -4,7 +4,7 @@ import { Test } from '@nestjs/testing';
 import { Client, ID, TablesDB } from 'node-appwrite';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveAppwriteOptions } from '../src/appwrite.options.js';
+import { resolveAppwriteOptions } from '../src/core/appwrite.options.js';
 import {
   type AppwriteCallInfo,
   AppwriteAuthGuard,
