@@ -334,32 +334,35 @@ export class AppwriteConfigService implements AppwriteOptionsFactory {
 export const appwrite = AppwriteModule.forRootAsync({ useClass: AppwriteConfigService });
 ```
 
+`forRootAsync()` also takes `connection`, to name [another project](#multiple-projects), and
+`extraProviders`, for providers that only your factory or options class needs.
+
 ### Options
 
 **Connection**
 
-| Option       | Default  | What it does                                                                      |
-| ------------ | -------- | --------------------------------------------------------------------------------- |
-| `endpoint`   | required | API endpoint, including `/v1`.                                                    |
-| `projectId`  | required | Project ID.                                                                       |
-| `apiKey`     | —        | Server API key. Needed for acting as your app, for sign-in and for creating JWTs. |
-| `selfSigned` | `false`  | Accept a self-signed TLS certificate. For self-hosted development only.           |
-| `locale`     | —        | Locale sent with every request, for example `en-US`.                              |
+| Option       | Default  | What it does                                                                                                                                           |
+| ------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `endpoint`   | required | API endpoint, including `/v1`.                                                                                                                         |
+| `projectId`  | required | Project ID.                                                                                                                                            |
+| `apiKey`     | —        | Server API key. Needed for acting as your app, for sign-in and for creating JWTs. [Without it](#injecting-services), injected services act as a guest. |
+| `selfSigned` | `false`  | Accept a self-signed TLS certificate. For self-hosted development only.                                                                                |
+| `locale`     | —        | Locale sent with every request, for example `en-US`.                                                                                                   |
 
 **Cookies and sign-in**
 
-| Option                | Default                 | What it does                                                                                           |
-| --------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
-| `sessionCookieName`   | `a_session_<projectId>` | Cookie that holds the session secret. `false` means cookies are never read or set.                     |
-| `cookie.domain`       | —                       | `Domain` of the session cookie. Leave it out to keep the cookie on the exact host.                     |
-| `cookie.path`         | `/`                     | `Path` of the session cookie.                                                                          |
-| `cookie.secure`       | `true`                  | `Secure` attribute. Safari refuses secure cookies on `http://localhost`; turn this off only for that.  |
-| `cookie.sameSite`     | `lax`                   | `lax`, `strict` or `none`. `none` needs `secure`.                                                      |
-| `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off. |
-| `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.         |
-| `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.      |
-| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: see [limits](#limits-on-messages-and-accounts).                  |
-| `trustProxy`          | `false`                 | Send `req.ip` to Appwrite ([ignored by 2.7.4](#known-limits)). Only if your adapter trusts its proxy.  |
+| Option                | Default                 | What it does                                                                                                |
+| --------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `sessionCookieName`   | `a_session_<projectId>` | Cookie that holds the session secret. `false` means cookies are never read or set.                          |
+| `cookie.domain`       | —                       | `Domain` of the session cookie. Leave it out to keep the cookie on the exact host.                          |
+| `cookie.path`         | `/`                     | `Path` of the session cookie.                                                                               |
+| `cookie.secure`       | `true`                  | `Secure` attribute. Safari refuses secure cookies on `http://localhost`; turn this off only for that.       |
+| `cookie.sameSite`     | `lax`                   | `lax`, `strict` or `none`. `none` needs `secure`.                                                           |
+| `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off.      |
+| `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.              |
+| `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.           |
+| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: see [limits](#limits-on-messages-and-accounts). `false` turns it off. |
+| `trustProxy`          | `false`                 | Send `req.ip` to Appwrite ([ignored by 2.7.4](#known-limits)). Only if your adapter trusts its proxy.       |
 
 **Behaviour**
 
@@ -415,6 +418,10 @@ Any service class from `node-appwrite` works, including ones released after this
 
 > **Warning** These services share one client that carries the API key. They act with **your
 > project's** rights, not the user's.
+
+Without an `apiKey` in the options, the application still starts, but these services, `@InjectTable()`
+and `@InjectAppwriteClient()` act as a guest. Calls that need a key then fail, usually with `502`
+through the [exception filter](#exception-handling).
 
 ### Acting as the user
 
@@ -535,6 +542,11 @@ export class FeedController {
 }
 ```
 
+- **`@Public()`** routes have no user to read, even for someone who is signed in.
+  [Decorators that read the user](#reading-the-user) throw there, and the client gets `500`.
+- **`@OptionalAuth()`** counts an invalid or expired session as a guest, rather than answering `401`.
+  A cross-origin write with the session cookie still gets `403`.
+
 ### Reading the user
 
 | Decorator                     | Gives your handler                                                            |
@@ -548,7 +560,8 @@ export class FeedController {
 | `@UserRow('main', 'notes')`   | The [row named in the request](#loading-one-row), read as the user            |
 
 For guests on `@OptionalAuth()` routes these are `undefined` (`@AppwriteAuth()` is `null`). All of
-them throw a clear error if the guard didn't run on the route.
+them throw a clear error when the guard isn't registered, or when it skipped the route because it is
+`@Public()`. Use `@OptionalAuth()` on routes open to both guests and users.
 
 `memberships()` and `session()` are loaded on first use, once per request:
 
@@ -571,14 +584,14 @@ export class ContextController {
 
 `AppwriteAuthService` runs the same checks anywhere in your code:
 
-| Method                                         | What it does                                                          |
-| ---------------------------------------------- | --------------------------------------------------------------------- |
-| `authenticate(req)`                            | Returns the auth context of a request, or `null` without credentials. |
-| `verify(credentials)`                          | Verifies a session or JWT.                                            |
-| `createJwt(userId, { sessionId?, duration? })` | Creates a JWT with the API key.                                       |
-| `signOutAllUsers()`                            | Ends every session and JWT in the project (Appwrite 2.7+).            |
-| `forget(credentials)`                          | Drops one session or JWT from the cache.                              |
-| `forgetUser(userId)`                           | Drops every cached session and JWT of a user.                         |
+| Method                                         | What it does                                                                              |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `authenticate(req)`                            | Returns the auth context of a request, or `null` without credentials.                     |
+| `verify(credentials)`                          | Verifies a session or JWT.                                                                |
+| `createJwt(userId, { sessionId?, duration? })` | Creates a JWT with the API key. Needs the `users.write` scope.                            |
+| `signOutAllUsers()`                            | Ends every session and JWT in the project (Appwrite 2.7+). Needs the `users.write` scope. |
+| `forget(credentials)`                          | Drops one session or JWT from the cache.                                                  |
+| `forgetUser(userId)`                           | Drops every cached session and JWT of a user.                                             |
 
 > **Hint** Since node-appwrite 28, servers can't use `account.createJWT()`. Use `createJwt()`.
 
@@ -773,6 +786,12 @@ export class OAuthController {
 > **Hint** Enable the provider in the Appwrite console, and add the callback URL's host as a platform
 > of your project.
 
+- A cancelled or failed sign-in comes back to `failureUrl`, which is `callbackUrl` unless you set it.
+  There, `completeOAuth()` throws `400`, so catch it if you want to redirect the user instead.
+- Both URLs must be absolute, and get a `state` parameter added to their query.
+- The `state` cookie is `SameSite=Lax` even when `cookie.sameSite` is `strict`, since the provider's
+  redirect back would drop a strict cookie.
+
 ### Mobile and API clients
 
 Pass `{ cookie: false }` to a sign-in method. No cookie is set, and you get the full session, secret
@@ -909,7 +928,9 @@ export class LogoutMiddleware implements NestMiddleware {
 > **Warning** Called **without** a response, the service's sign-in methods return the session with its
 > secret. `@AuthFlow()` does that only for `{ cookie: false }`.
 
-`setSessionCookie(res, session)` and `clearSessionCookie(res)` are there for flows of your own.
+`setSessionCookie(res, session)` and `clearSessionCookie(res)` are there for flows of your own. The
+names of the two short-lived cookies are in `oauthStateCookieName` and `passkeyCookieName`, for a
+proxy or cookie policy that has to list them.
 
 ## Authentication recipes
 
@@ -1342,14 +1363,15 @@ Use the row types that `appwrite types` generates, or write your own as above.
 | `findFirst(queries)`                     | The first matching row, or `null`.                           |
 | `list(queries, { total? })`              | One page, as Appwrite returns it.                            |
 | `paginate(queries, { pageSize? })`       | Every matching row, as an async iterator.                    |
-| `listAll(queries, { max? })`             | Every matching row in an array. Throws past `max` (10 000).  |
+| `listAll(queries, { max?, pageSize? })`  | Every matching row in an array. Throws past `max` (10 000).  |
 | `create(data, { rowId?, permissions? })` | A new row. The ID defaults to `ID.unique()`.                 |
 | `update(rowId, data, { permissions? })`  | Changes the given columns.                                   |
 | `upsert(rowId, data, { permissions? })`  | Creates the row, or updates it.                              |
 | `delete(rowId)`                          | Deletes the row.                                             |
 | `asUser(client)` / `inTransaction(id)`   | The same table with another client, or inside a transaction. |
 
-`get`, `find`, `list` and the methods that write also take a `transactionId`.
+`get`, `find`, `list` and the methods that write also take a `transactionId`. `find` takes `queries`,
+as `get` does. `pageSize` is how many rows each request reads (100 by default).
 
 ### Loading one row
 
@@ -1461,8 +1483,9 @@ each page.
 
 ## Transactions
 
-`withTransaction()` commits when your function resolves and rolls back when it throws, including when
-the commit itself fails. It always rethrows the original error.
+`withTransaction()` commits when your function resolves and rolls back when it throws. If the commit
+fails, nothing more is needed when Appwrite refused it, since that closes the transaction. After a
+rate limit, an outage or a network error it rolls back too. It always rethrows the original error.
 
 ```ts
 // bank.service.ts
@@ -1492,6 +1515,9 @@ export class BankService {
 It accepts a `TablesDB` or a `TableRepository`. Pass `transactionId: tx.id` to SDK calls you make
 yourself. Use the same client (key or user) for the transaction and its writes. The `{ ttl }` option
 sets how many seconds Appwrite keeps the transaction open.
+
+A commit fails with `409 transaction_conflict` when a row the transaction writes was changed from
+outside after that write. Nothing is saved then, so you can run the whole transaction again.
 
 ## Permissions
 
@@ -1563,6 +1589,10 @@ export class FilesController {
 
 - Options: `fileId`, `filename`, `permissions`, `onProgress`.
 - Strips paths and control characters from the file name.
+- Needs the file in memory. Multer's default storage keeps it there. Files from `diskStorage` or a
+  `dest` option have no `buffer`, so they throw.
+- Any object with a `buffer` works. On Fastify, for example, build one from a `@fastify/multipart`
+  part: `{ buffer: await part.toBuffer(), originalname: part.filename }`.
 - The name and type come from the client, so check size and type with `ParseFilePipe` first.
 
 **`downloadFile(storage, bucketId, fileId, options?)`**
@@ -1629,11 +1659,22 @@ export class HooksController {
 }
 ```
 
+The event has:
+
+| Field         | Holds                                                               |
+| ------------- | ------------------------------------------------------------------- |
+| `events`      | The event names, such as `users.*.create`                           |
+| `payload`     | The parsed body. Type it with `AppwriteWebhookEvent<Note>`          |
+| `userId`      | Who triggered it, or `undefined` for an API key or a guest          |
+| `webhookId`   | The webhook's ID in Appwrite                                        |
+| `webhookName` | Its name in Appwrite, which can differ from the one in your options |
+| `projectId`   | The project it came from                                            |
+
 `@AppwriteWebhook()` skips the user guard and accepts only requests signed with that webhook's key.
 Appwrite signs with HMAC-SHA1 over the webhook URL followed by the body, and the check runs in
 constant time. Unsigned or tampered requests, and deliveries for another project, get `401`. A
 missing raw body or an unknown webhook name is a setup mistake, so it gets `500`, with an
-explanation in the log.
+explanation in the log. It also works on a controller, for all its routes.
 
 > **Warning** Appwrite sends no timestamp, so someone who captures a delivery can replay it. Make
 > handlers idempotent, for example by remembering the payload's `$id` and `$updatedAt`. The payload
@@ -1699,6 +1740,8 @@ export class EventsModule {}
 The same guard and decorators work in GraphQL resolvers and WebSocket gateways. The package doesn't
 depend on `@nestjs/graphql` or `@nestjs/websockets`.
 
+### GraphQL
+
 ```ts
 // me.resolver.ts
 import { Query, Resolver } from '@nestjs/graphql';
@@ -1714,16 +1757,68 @@ export class MeResolver {
 }
 ```
 
-- **GraphQL:** credentials come from `context.req`, or with the Fastify driver from
-  `context.reply.request`. Subscriptions aren't supported.
-- **WebSockets:** credentials come from the Socket.IO handshake, or from a `ws` socket that keeps its
-  upgrade request on `socket.request`. A denied message gets Nest's `Forbidden resource` error. The
-  handshake gets the same [cross-origin check](#cross-origin-protection) as a form post, which blocks
-  cross-site WebSocket hijacking.
-- **Microservices** are denied unless the handler is `@Public()`.
+- **Credentials** come from `req` or `request` in the GraphQL context, or with the Fastify driver from
+  `reply.request`. Subscriptions aren't supported.
 - **`@AuthFlow()`** works in queries and mutations. To use cookies, put the response in the context:
-  `context: ({ req, res }) => ({ req, res })`. Make sign-ins mutations, since the cross-origin check
-  skips `GET` requests.
+  `context: ({ req, res }) => ({ req, res })`. With the Fastify driver, `reply` in the context does.
+  Make sign-ins mutations, since the cross-origin check skips `GET` requests.
+
+### WebSockets
+
+```ts
+// chat.gateway.ts
+import { SubscribeMessage, WebSocketGateway } from '@nestjs/websockets';
+import { CurrentUser } from 'nestjs-appwrite-sdk';
+
+@WebSocketGateway()
+export class ChatGateway {
+  @SubscribeMessage('whoami')
+  whoami(@CurrentUser('$id') userId: string) {
+    return { event: 'whoami', data: userId };
+  }
+}
+```
+
+- **Credentials** come from the headers of the Socket.IO handshake, or from a `ws` socket that keeps
+  its upgrade request on `socket.request` or `socket.upgradeReq`.
+- **Each message** is authenticated, and gets the same [cross-origin check](#cross-origin-protection)
+  as a form post. A denied message gets Nest's `Forbidden resource` error.
+
+> **Warning** Nest runs guards on messages, not on connections. Anyone can connect, from any site, and
+> **receives what you broadcast** without sending a message. `handleConnection()` isn't guarded either.
+> If you push anything private, check the connection too.
+
+With Socket.IO, refuse the connection in a middleware:
+
+```ts
+// private.gateway.ts
+import { type OnGatewayInit, WebSocketGateway } from '@nestjs/websockets';
+import { AppwriteAuthService } from 'nestjs-appwrite-sdk';
+import type { Namespace, Server } from 'socket.io';
+
+@WebSocketGateway({ namespace: 'private' })
+export class PrivateGateway implements OnGatewayInit {
+  constructor(private readonly auth: AppwriteAuthService) {}
+
+  afterInit(server: Server | Namespace) {
+    server.use((socket, next) => {
+      const { headers, address } = socket.handshake;
+      // The method makes the cross-origin check apply, as it does to messages.
+      this.auth.authenticate({ headers, method: 'WEBSOCKET', ip: address }).then(
+        (user) => next(user ? undefined : new Error('Unauthorized')),
+        () => next(new Error('Unauthorized')),
+      );
+    });
+  }
+}
+```
+
+A middleware covers one namespace, so add it to each. It runs once: a user who loses access later
+stays connected, and is refused only on the messages they send.
+
+### Other transports
+
+**Microservices** are denied unless the handler is `@Public()`.
 
 `@PageQuery()` and webhooks work over HTTP only.
 
@@ -1775,6 +1870,9 @@ export class ReportsService {
   }
 }
 ```
+
+`toHttpException()` keeps the original error as `cause`, for your logs. `exposeType: false` leaves
+`appwriteType` out of the response.
 
 Outside HTTP, the filter rethrows the mapped error for the transport to handle.
 
@@ -1838,9 +1936,11 @@ export const appwriteOptions: AppwriteModuleOptions = {
 };
 ```
 
-- **`retry`** retries `GET` and `HEAD` requests that fail with `429`, a `5xx` or a network error,
-  with exponential backoff and jitter. Writes are never retried, because Appwrite may already have
-  applied them. It is off by default.
+- **`retry`** retries `GET` and `HEAD` requests that fail with `429`, `500`, `502`, `503`, `504` or a
+  network error, with exponential backoff and jitter. Writes are never retried, because Appwrite may
+  already have applied them. It is off by default. `true` means the values above: 2 retries after the
+  first attempt (at most 10), waiting up to 100 ms, then up to twice as long each time, never over
+  2000 ms. `isRetryableError(error)` makes the same decision for retries of your own.
 - **`instrument`** wraps every call, retries included. It receives
   `{ connection, method, path, attempt }`, but never query strings or headers, so no secrets reach
   your logs or traces.
@@ -1946,7 +2046,10 @@ it('counts members', async () => {
 });
 ```
 
-- `user: null` makes every request a guest. Leave `user` out to read credentials as usual.
+- `user: null` makes every request a guest. Leave `user` out to read credentials as usual; since
+  nothing reaches the network, checking them fails.
+- `options` overrides the module options, for example `options: { csrf: false }`. `connection` names
+  the [connection](#multiple-projects) it stands in for.
 - `createMockUser()`, `createMockMembership()` and `createMockSession()` build complete model objects.
 - Services from `@AppwriteAdmin()` and `@AppwriteSession()` are built per request, so
   `overrideProvider()` doesn't replace them. Test those routes with `FakeAppwrite`.
@@ -2006,20 +2109,26 @@ it('knows the caller', async () => {
 });
 ```
 
-| On the fake                                  | What it does                                                  |
-| -------------------------------------------- | ------------------------------------------------------------- |
-| `addUser(user, { password? })`               | Adds a user; a password enables email sign-in                 |
-| `createSession(userId, secret?, overrides?)` | Returns a session secret, e.g. with `$createdAt` or `factors` |
-| `createJwt(userId)`                          | Returns a JWT                                                 |
-| `createToken(userId, secret?)`               | Returns a one-time token secret                               |
-| `addPasskey(userId)`                         | Returns a credential that signs the user in                   |
-| `emails` / `recoveryCode`                    | The verification and recovery emails "sent", and their code   |
-| `addMembership(userId, teamId, roles?)`      | Adds a team membership                                        |
-| `addRow(db, table, data, permissions?)`      | Seeds a row; `rows(db, table)` reads them back                |
-| `fail({ method?, path, status, type? })`     | Makes the next matching call fail                             |
-| `requests`                                   | Every request the fake received                               |
-| `mfaCode`                                    | The code that answers any MFA challenge                       |
-| `reset()` / `close()`                        | Clears the state, or stops the server                         |
+| On the fake                                                | What it does                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `FakeAppwrite.start(options?)`                             | Starts the server. Takes `projectId` and `apiKey`                         |
+| `moduleOptions()`                                          | The options for `AppwriteModule.forRoot()`                                |
+| `endpoint`, `projectId`, `apiKey`                          | The same values, for clients of your own                                  |
+| `addUser(user, { password? })`                             | Adds a user; a password enables email sign-in                             |
+| `createSession(userId, secret?, overrides?)`               | Returns a session secret, e.g. with `$createdAt` or `factors`             |
+| `createJwt(userId, jwt?)`                                  | Returns a JWT                                                             |
+| `createToken(userId, secret?)`                             | Returns a one-time token secret                                           |
+| `addPasskey(userId)`                                       | Returns a credential that signs the user in                               |
+| `emails` / `recoveryCode`                                  | The verification and recovery emails "sent", and their code               |
+| `addMembership(userId, teamId, roles?, overrides?)`        | Adds a team membership, confirmed unless overridden: `{ confirm: false }` |
+| `addRow(db, table, data, permissions?)`                    | Seeds a row; `rows(db, table)` reads them back                            |
+| `fail({ method?, path, status, type?, message?, times? })` | Makes the next matching call, or the next `times` calls, fail             |
+| `requests`                                                 | Every request the fake received                                           |
+| `mfaCode`                                                  | The code that answers any MFA challenge                                   |
+| `reset()` / `close()`                                      | Clears the state, or stops the server                                     |
+
+In `fail()`, `path` leaves out `/v1`, and is a string or a regular expression:
+`fake.fail({ path: /^\/tablesdb\//, status: 503, times: 2 })`.
 
 What the fake supports:
 
@@ -2033,8 +2142,17 @@ What the fake supports:
   `cursorAfter`, `cursorBefore`, `orderAsc`, `orderDesc` and `select`. Other queries fail with `400`
   rather than being ignored.
 
-> **Warning** The fake stores row permissions but doesn't enforce them, and has no Storage. Test your
-> access rules against a real Appwrite server too.
+Where the fake differs from Appwrite:
+
+- **Permissions:** row permissions are stored but not enforced.
+- **Storage:** there is none.
+- **Schema:** there is none, so any column is accepted. A column you never set is missing, where
+  Appwrite gives `null`, and selecting one that doesn't exist isn't refused.
+- **`select`** applies to rows only, not to users or memberships.
+- **Transactions** don't expire.
+
+> **Warning** Test your access rules against a real Appwrite server too, and any logic that depends on
+> these differences.
 
 ## Security
 
@@ -2043,7 +2161,7 @@ What the fake supports:
 - **Routes:** every route under the global guard needs a signed-in user unless it is `@Public()` or
   `@OptionalAuth()`, and access rules always apply.
 - **Cookies:** session cookies are `HttpOnly`, `Secure` and `SameSite=Lax`, with
-  [cross-origin protection](#cross-origin-protection), including WebSocket handshakes.
+  [cross-origin protection](#cross-origin-protection), WebSocket messages included.
 - **Sign-in:** rejects login CSRF, binds OAuth2 and passkeys to the browser, limits failed attempts,
   and returns the secret only when asked to with `{ cookie: false }`.
 - **Account journeys:** emails and new accounts are limited, and password recovery doesn't show which
@@ -2064,6 +2182,7 @@ What the fake supports:
 - [ ] Validate request bodies with a `ValidationPipe`.
 - [ ] Keep `GET` routes free of side effects.
 - [ ] Make webhook handlers idempotent.
+- [ ] Check WebSocket [connections](#websockets), not only messages, if you broadcast private data.
 - [ ] Leave `auth.cacheTtl` at `0` unless you accept that losing access will lag.
 
 ### Known limits
@@ -2090,26 +2209,28 @@ What the fake supports:
 
 ## Troubleshooting
 
-| You see                                                       | Cause and fix                                                                                              |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `401 Sign in to continue`                                     | No credentials arrived. Send them, or mark the route `@Public()`.                                          |
-| `401` with `user_more_factors_required`                       | A second factor is pending. See [multi-factor authentication](#multi-factor-authentication).               |
-| `403 Cross-origin request with a session cookie was rejected` | Add your frontend to `csrf.trustedOrigins`.                                                                |
-| `502 The Appwrite service did not complete the request`       | Appwrite failed, or your setup did. Check the key's scopes and expiry, the project ID and the endpoint.    |
-| `429 Too many failed sign-in attempts`                        | The [sign-in limit](#brute-force-protection). Behind a proxy, check that `req.ip` is the client's address. |
-| `429 Too many messages requested` or `sign-ups`               | The [account limit](#limits-on-messages-and-accounts). Check `req.ip` behind a proxy too.                  |
-| `403 Cross-origin sign-in or account request was rejected`    | Add your frontend to `csrf.trustedOrigins`.                                                                |
-| `there is no response to set cookies on`                      | In GraphQL, add `res` to the context. Or pass `{ cookie: false }`.                                         |
-| `"sessionCookieName" is false`                                | Pass `{ cookie: false }` to the sign-in method.                                                            |
-| `502` when a passkey sign-in starts                           | Set up passkeys in the project: a relying party ID and a web platform.                                     |
-| `502` when a user registers a passkey                         | Turn on the Passkey auth method in the project. It's off in a new one.                                     |
-| `@CurrentUser() needs AppwriteAuthGuard on this route`        | Register the guard as `APP_GUARD`, or add `@UseGuards(AppwriteAuthGuard)`.                                 |
-| `an admin client needs "apiKey"`                              | Set `apiKey` in the module options.                                                                        |
-| `the session has no secret`                                   | The API key is missing, or lacks the `sessions.write` scope.                                               |
-| `webhook verification needs the raw body`                     | Create the application with `{ rawBody: true }`.                                                           |
-| `401 Invalid webhook signature`                               | `url` or `signatureKey` differs from the webhook in Appwrite.                                              |
-| Nest can't resolve dependencies for an SDK service            | Import `AppwriteModule.forFeature([TheService])` in that module.                                           |
-| The cookie isn't saved on `http://localhost` in Safari        | Set `cookie.secure: false` in development only.                                                            |
+| You see                                                       | Cause and fix                                                                                                                     |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `401 Sign in to continue`                                     | No credentials arrived. Send them, or mark the route `@Public()`.                                                                 |
+| `401` with `user_more_factors_required`                       | A second factor is pending. See [multi-factor authentication](#multi-factor-authentication).                                      |
+| `403 Cross-origin request with a session cookie was rejected` | Add your frontend to `csrf.trustedOrigins`.                                                                                       |
+| `502 The Appwrite service did not complete the request`       | Appwrite failed, or your setup did. Check the key's scopes and expiry, the project ID and the endpoint.                           |
+| `429 Too many failed sign-in attempts`                        | The [sign-in limit](#brute-force-protection). Behind a proxy, check that `req.ip` is the client's address.                        |
+| `429 Too many messages requested` or `sign-ups`               | The [account limit](#limits-on-messages-and-accounts). Check `req.ip` behind a proxy too.                                         |
+| `403 Cross-origin sign-in or account request was rejected`    | Add your frontend to `csrf.trustedOrigins`.                                                                                       |
+| `there is no response to set cookies on`                      | In GraphQL, add `res` to the context. Or pass `{ cookie: false }`.                                                                |
+| `"sessionCookieName" is false`                                | Pass `{ cookie: false }` to the sign-in method.                                                                                   |
+| `502` when a passkey sign-in starts                           | Set up passkeys in the project: a relying party ID and a web platform.                                                            |
+| `502` when a user registers a passkey                         | Turn on the Passkey auth method in the project. It's off in a new one.                                                            |
+| `@CurrentUser() needs AppwriteAuthGuard on this route`        | Register the guard as `APP_GUARD`, or add `@UseGuards(AppwriteAuthGuard)`. On a `@Public()` route, use `@OptionalAuth()` instead. |
+| `an admin client needs "apiKey"`                              | Set `apiKey` in the module options.                                                                                               |
+| `the session has no secret`                                   | The API key is missing, or lacks the `sessions.write` scope.                                                                      |
+| `webhook verification needs the raw body`                     | Create the application with `{ rawBody: true }`.                                                                                  |
+| `401 Invalid webhook signature`                               | `url` or `signatureKey` differs from the webhook in Appwrite.                                                                     |
+| `400 Sign-in was cancelled or failed`                         | The user or the provider stopped an [OAuth2 sign-in](#oauth2-sign-in).                                                            |
+| `uploadFile() needs a file with a buffer`                     | Keep uploads in memory: remove `dest` or `diskStorage` from the Multer options.                                                   |
+| Nest can't resolve dependencies for an SDK service            | Import `AppwriteModule.forFeature([TheService])` in that module.                                                                  |
+| The cookie isn't saved on `http://localhost` in Safari        | Set `cookie.secure: false` in development only.                                                                                   |
 
 ## API reference
 
@@ -2132,12 +2253,51 @@ What the fake supports:
 
 For custom guards, adapters and providers:
 
-| Group            | Exports                                                                                                                                                                                                                         |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth context     | `createAuthContext`, `getAppwriteAuthContext`, `APPWRITE_AUTH_CONTEXT`                                                                                                                                                          |
-| Requests         | `extractCredentials`, `findCredentials`, `readCookie`, `isCrossOriginRequest`                                                                                                                                                   |
-| Cookies          | `serializeCookie`, `appendSetCookie`                                                                                                                                                                                            |
-| Injection tokens | `DEFAULT_CONNECTION`, `getAppwriteOptionsToken`, `getAppwriteClientToken`, `getAppwriteClientFactoryToken`, `getAppwriteAuthServiceToken`, `getAppwriteSessionServiceToken`, `getAppwriteServiceToken`, `getAppwriteTableToken` |
+| Export                                         | What it does                                                                                                                                  |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getAppwriteAuthContext(req)`                  | What the guard stored on a request or socket: the context, `null` for a guest, or `undefined` if it didn't run or skipped a `@Public()` route |
+| `APPWRITE_AUTH_CONTEXT`                        | The property it is stored under                                                                                                               |
+| `createAuthContext(user, client, credentials)` | Builds a context, for a guard of your own                                                                                                     |
+| `extractCredentials(req, cookieName)`          | The session or JWT on a request, or `null`. No cross-origin check                                                                             |
+| `findCredentials(req, cookieName)`             | The same, and whether they came from a header or the cookie                                                                                   |
+| `isCrossOriginRequest(req, trustedOrigins)`    | The [cross-origin check](#cross-origin-protection); `trustedOrigins` is a `Set`                                                               |
+| `readCookie(header, name)`                     | One value from a `Cookie` header                                                                                                              |
+| `serializeCookie(name, value, options)`        | A `Set-Cookie` value, `HttpOnly` unless you turn it off                                                                                       |
+| `appendSetCookie(res, cookie)`                 | Adds a cookie to a response, on Express, Fastify or plain Node.js, keeping earlier ones                                                       |
+| `cleanFileName(name, fallback?)`               | A file name without paths, quotes and control characters, up to 255 long                                                                      |
+| `contentDisposition(type, name)`               | A safe `Content-Disposition` header, for downloads you stream yourself                                                                        |
+| `isRetryableError(error)`                      | Whether [`retry`](#retries-and-tracing) would try a read again                                                                                |
+| `AppwriteWebhookGuard`                         | What `@AppwriteWebhook()` applies. It needs that decorator on the route                                                                       |
+
+**Injection tokens**, for `useFactory` providers and `overrideProvider()`. Each takes an optional
+connection name last, and `DEFAULT_CONNECTION` is the name of the default one:
+
+| Token                              | Provides                           |
+| ---------------------------------- | ---------------------------------- |
+| `getAppwriteServiceToken(Users)`   | A service from `forFeature()`      |
+| `getAppwriteTableToken(db, table)` | A repository from `forTables()`    |
+| `getAppwriteClientToken()`         | The shared client                  |
+| `getAppwriteClientFactoryToken()`  | `AppwriteClientFactory`            |
+| `getAppwriteAuthServiceToken()`    | `AppwriteAuthService`              |
+| `getAppwriteSessionServiceToken()` | `AppwriteSessionService`           |
+| `getAppwriteOptionsToken()`        | The options, with defaults applied |
+
+### Types
+
+Import them with `type`. Your editor shows the fields of each.
+
+| Group      | Types                                                                                                                                                                                                                                                                                                                         |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Options    | `AppwriteModuleOptions`, `AppwriteModuleAsyncOptions`, `AppwriteOptionsFactory`, `AppwriteConnectionOptions`, `AppwriteAuthOptions`, `AppwriteCookieOptions`, `AppwriteCsrfOptions`, `AppwriteRetryOptions`, `AppwriteInstrumentation`, `AppwriteCallInfo`, `ResolvedAppwriteOptions` (what `@InjectAppwriteOptions()` gives) |
+| Auth       | `AppwriteAuthContext`, `AppwriteCredentials`, `CredentialSource`, `TeamRequirement`, `TeamParamRequirement`                                                                                                                                                                                                                   |
+| Sessions   | `AppwriteAuthFlow`, `FlowOptions` (`{ cookie: false }`), `PasswordSignIn`, `TokenSignIn`, `SignUp`, `OAuthStart`, `PasskeyStart`, `PasskeyFinish`, `VerificationLink`, `EmailConfirmation`, `RecoveryLink`, `PasswordReset`, `PasswordResetByCode`                                                                            |
+| Data       | `RowData` (a row's own columns, without Appwrite's `$` fields), `RowReadOptions`, `RowCreateOptions`, `RowWriteOptions`, `TransactionScope`, `TransactionOptions`, `PaginateOptions`, `ListAllOptions`, `PageFetcher`, `ItemOf`, `PageQueryOptions`, `PermissionOptions`                                                      |
+| Files      | `UploadedFileLike`, `UploadOptions`, `DownloadOptions`                                                                                                                                                                                                                                                                        |
+| Webhooks   | `AppwriteWebhookEvent`                                                                                                                                                                                                                                                                                                        |
+| Errors     | `AppwriteExceptionLike`, `ToHttpExceptionOptions`                                                                                                                                                                                                                                                                             |
+| Structural | `RequestLike`, `RequestHeaders` and `ResponseLike` (Express, Fastify and Node.js objects all fit), `AppwriteServiceClass`                                                                                                                                                                                                     |
+| `/health`  | `AppwritePingCheckOptions`                                                                                                                                                                                                                                                                                                    |
+| `/testing` | `AppwriteTestingModuleOptions`, `FakeAppwriteOptions`, `FakeFailure`, `FakeEmail`, `RecordedRequest`                                                                                                                                                                                                                          |
 
 ### From the other entry points
 
@@ -2145,6 +2305,9 @@ For custom guards, adapters and providers:
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `nestjs-appwrite-sdk/health`  | `AppwriteHealthModule`, `AppwriteHealthIndicator`                                                                       |
 | `nestjs-appwrite-sdk/testing` | `AppwriteTestingModule`, `FakeAppwrite`, `OfflineClient`, `createMockUser`, `createMockMembership`, `createMockSession` |
+
+`OfflineClient` is the client `AppwriteTestingModule` uses. It rejects every call, so you can pass it
+to an SDK service you build in a test.
 
 ## Notes
 
