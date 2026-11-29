@@ -226,8 +226,10 @@ Missing or invalid credentials get `401`. An unmet requirement gets `403`.
 | `@RequireTeam('editors', 'owner')` | The user needs a confirmed membership of the team, with one of the roles if you list any.   |
 | `@RequireVerifiedEmail()`          | The user's email must be verified.                                                          |
 
-Each decorator works on a handler or on a controller. Requirements on the class and on the handler
-must all be met.
+Each decorator works on a handler or on a controller. Every requirement that applies must be met:
+those stacked on the same handler or controller, those on both the class and the handler, and
+those a controller inherits from its parent class. So two `@RequireTeam()` lines need membership of
+both teams. To accept any one of several labels or roles, list them in one decorator.
 
 **Requirements always apply.** A route with `@RequireLabels()`, `@RequireTeam()` or
 `@RequireVerifiedEmail()` on its handler or its class needs a signed-in user who meets them. That

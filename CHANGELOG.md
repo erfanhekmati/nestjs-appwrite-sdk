@@ -41,6 +41,13 @@ All notable changes to this package. The format follows
   `project_key_expired` and others) now become `502` instead of reaching the client.
 - Team checks read every page of memberships, not only the first 25.
 - A failed health check reports a generic message; the real error is logged.
+- A controller that extends another now adds its `@RequireLabels()` and `@RequireTeam()` to the
+  parent's, instead of replacing them.
+
+### Fixed
+
+- Stacking `@RequireLabels()` or `@RequireTeam()` on one handler or controller enforced only the
+  top one, so users who met just that one got in. All of them now apply.
 
 ## 1.0.0-alpha.0
 

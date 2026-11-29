@@ -1,4 +1,5 @@
 import { type ExecutionContext, SetMetadata, createParamDecorator } from '@nestjs/common';
+import 'reflect-metadata';
 import { type Models, TablesDB } from 'node-appwrite';
 import { TableRepository } from '../tables/table-repository.js';
 import type { AppwriteServiceClass } from '../appwrite.constants.js';
@@ -34,16 +35,29 @@ export const Public = (): MethodDecorator & ClassDecorator =>
 export const OptionalAuth = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_OPTIONAL_AUTH_KEY, true);
 
-/** Requires any one of the labels. Decorators on the class and handler must all pass. */
+/**
+ * Like `SetMetadata`, but adds to the list already there. Overwriting it would
+ * enforce only one of two stacked requirements, and let a subclass drop its
+ * parent's.
+ */
+function appendRequirement<T>(key: string, requirement: T): MethodDecorator & ClassDecorator {
+  return (target: object, _property?: string | symbol, descriptor?: PropertyDescriptor) => {
+    const holder: object = descriptor?.value ?? target;
+    const existing: T[] = Reflect.getMetadata(key, holder) ?? [];
+    Reflect.defineMetadata(key, [...existing, requirement], holder);
+  };
+}
+
+/** Requires any one of the labels. Every `@RequireLabels()` that applies must pass. */
 export const RequireLabels = (...labels: string[]): MethodDecorator & ClassDecorator =>
-  SetMetadata(APPWRITE_LABELS_KEY, [labels]);
+  appendRequirement(APPWRITE_LABELS_KEY, labels);
 
 /**
  * Requires a confirmed team membership, with any one of `roles` if given.
- * Decorators on the class and handler must all pass.
+ * Every `@RequireTeam()` that applies must pass.
  */
 export const RequireTeam = (teamId: string, ...roles: string[]): MethodDecorator & ClassDecorator =>
-  SetMetadata(APPWRITE_TEAMS_KEY, [{ teamId, roles } satisfies TeamRequirement]);
+  appendRequirement<TeamRequirement>(APPWRITE_TEAMS_KEY, { teamId, roles });
 
 export const RequireVerifiedEmail = (): MethodDecorator & ClassDecorator =>
   SetMetadata(APPWRITE_VERIFIED_EMAIL_KEY, true);
