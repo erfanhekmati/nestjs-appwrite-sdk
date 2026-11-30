@@ -21,6 +21,8 @@ import {
   type SignInLimitOptions,
   resolveSignInLimit,
 } from '../session/rate-limit/attempt-limiter.js';
+import type { LimitStoreFailure } from '../session/rate-limit/limit-counts.js';
+import type { LimitStore } from '../session/rate-limit/limit-store.js';
 import {
   type AppwriteCookieOptions,
   type ResolvedCookieOptions,
@@ -67,6 +69,16 @@ export interface AppwriteModuleOptions {
    */
   accountLimit?: AccountLimitOptions | false;
   /**
+   * Where the counts of both limits are kept, such as a `RedisLimitStore` shared by
+   * every instance. Defaults to the memory of this process.
+   */
+  limitStore?: LimitStore;
+  /**
+   * What happens to limited calls while `limitStore` fails: `refuse` answers `503`,
+   * `memory` counts in each process. Defaults to `refuse`.
+   */
+  limitStoreFailure?: LimitStoreFailure;
+  /**
    * Forward `request.ip` on admin clients. Enable only when the HTTP adapter
    * trusts its proxy; otherwise clients choose their own IP. Defaults to `false`.
    * Self-hosted Appwrite 2.7.4 ignores the forwarded address.
@@ -107,7 +119,9 @@ export interface ResolvedAppwriteOptions extends Omit<
   | 'retry'
   | 'signInLimit'
   | 'accountLimit'
+  | 'limitStoreFailure'
 > {
+  limitStoreFailure: LimitStoreFailure;
   signInLimit: ResolvedSignInLimit;
   accountLimit: ResolvedAccountLimit;
   webhooks: Record<string, { url: string; signatureKeys: string[] }>;
@@ -232,8 +246,22 @@ export function resolveAppwriteOptions(
     throw new Error(`${where}: "instrument" must be a function.`);
   }
 
+  const { limitStore, limitStoreFailure = 'refuse' } = options;
+  if (
+    limitStore !== undefined &&
+    !(['count', 'takeBack', 'reset'] as const).every(
+      (method) => typeof limitStore?.[method] === 'function',
+    )
+  ) {
+    throw new Error(`${where}: "limitStore" must have count(), takeBack() and reset().`);
+  }
+  if (limitStoreFailure !== 'refuse' && limitStoreFailure !== 'memory') {
+    throw new Error(`${where}: "limitStoreFailure" must be "refuse" or "memory".`);
+  }
+
   return hideSecrets({
     ...options,
+    limitStoreFailure,
     webhooks,
     retry: resolveRetryOptions(options.retry, where),
     signInLimit: resolveSignInLimit(options.signInLimit, where),
@@ -249,13 +277,15 @@ export function resolveAppwriteOptions(
 }
 
 /**
- * Redacts the API key and webhook keys from `util.inspect()` and `JSON.stringify()`
+ * Redacts the API key, webhook keys and limit store from `util.inspect()` and `JSON.stringify()`
  * so logging the options can't leak them. Property access is unaffected.
  */
 function hideSecrets(options: ResolvedAppwriteOptions): ResolvedAppwriteOptions {
   const redacted = () => ({
     ...options,
     ...(options.apiKey ? { apiKey: '[hidden]' } : {}),
+    // It holds a client, with a password of its own.
+    ...(options.limitStore ? { limitStore: '[hidden]' } : {}),
     webhooks: Object.fromEntries(
       Object.entries(options.webhooks).map(([name, webhook]) => [
         name,

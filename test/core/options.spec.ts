@@ -3,6 +3,7 @@ import {
   insecureTransportWarnings,
   resolveAppwriteOptions,
 } from '../../src/core/appwrite.options.js';
+import { MemoryLimitStore } from '../../src/session/rate-limit/memory-limit-store.js';
 
 const base = { endpoint: 'https://fra.cloud.appwrite.io/v1', projectId: 'p1' };
 
@@ -60,15 +61,20 @@ describe('resolveAppwriteOptions', () => {
 
   it('keeps secrets out of logs and JSON, but readable in code', async () => {
     const { inspect } = await import('node:util');
+    const limitStore = Object.assign(new MemoryLimitStore(), {
+      client: { password: 'redis-password' },
+    });
     const resolved = resolveAppwriteOptions(
       {
         ...base,
         apiKey: 'standard_secret_key',
         webhooks: { rows: { url: 'https://api.example.com/hook', signatureKey: 'webhook-secret' } },
+        limitStore,
       },
       'default',
     );
     expect(resolved.apiKey).toBe('standard_secret_key');
+    expect(resolved.limitStore).toBe(limitStore);
     expect(resolved.webhooks.rows!.signatureKeys).toEqual(['webhook-secret']);
     for (const text of [
       JSON.stringify(resolved),
@@ -77,8 +83,20 @@ describe('resolveAppwriteOptions', () => {
     ]) {
       expect(text).not.toContain('standard_secret_key');
       expect(text).not.toContain('webhook-secret');
+      expect(text).not.toContain('redis-password');
       expect(text).toContain('[hidden]');
     }
+  });
+
+  it('checks the limit store and what to do when it fails', () => {
+    const resolve = (options: object) => resolveAppwriteOptions({ ...base, ...options }, 'default');
+
+    expect(resolve({}).limitStoreFailure).toBe('refuse');
+    expect(resolve({}).limitStore).toBeUndefined();
+    expect(resolve({ limitStoreFailure: 'memory' }).limitStoreFailure).toBe('memory');
+    expect(() => resolve({ limitStore: { count() {} } })).toThrow(/"limitStore" must have/);
+    expect(() => resolve({ limitStore: null })).toThrow(/"limitStore" must have/);
+    expect(() => resolve({ limitStoreFailure: 'allow' })).toThrow(/"limitStoreFailure" must be/);
   });
 
   it('names the connection in errors', () => {

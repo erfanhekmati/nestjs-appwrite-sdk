@@ -26,7 +26,7 @@ import {
 import { AccountLimiter } from './rate-limit/account-limiter.js';
 import { AttemptLimiter, type Reservation } from './rate-limit/attempt-limiter.js';
 import { type ResponseLike, appendSetCookie, serializeCookie } from '../http/cookies.js';
-import { tooManyRequests } from './rate-limit/fixed-windows.js';
+import { LimitCounts, tooManyRequests } from './rate-limit/limit-counts.js';
 
 /** Upper bound on the time between OAuth2 redirect and callback. */
 const OAUTH_STATE_TTL_SECONDS = 600;
@@ -140,9 +140,11 @@ export class AppwriteSessionService {
     readonly clients: AppwriteClientFactory,
     private readonly auth: AppwriteAuthService,
   ) {
-    this.limiter = new AttemptLimiter(clients.options.signInLimit);
-    this.codeLimiter = new AttemptLimiter(clients.options.signInLimit);
-    this.accountLimiter = new AccountLimiter(clients.options.accountLimit);
+    const { signInLimit, accountLimit } = clients.options;
+    const counts = new LimitCounts(clients.options);
+    this.limiter = new AttemptLimiter(signInLimit, counts, 'sign-in');
+    this.codeLimiter = new AttemptLimiter(signInLimit, counts, 'recovery-code');
+    this.accountLimiter = new AccountLimiter(accountLimit, counts);
   }
 
   /** Holds the passkey challenge ID between the start and the end of a sign-in. */
@@ -208,7 +210,7 @@ export class AppwriteSessionService {
     const { email, password } = requireText(account, ['email', 'password'], 'A sign-up');
     const name: unknown = account.name ?? '';
     if (typeof name !== 'string') throw new BadRequestException('A sign-up name must be text.');
-    this.accountLimiter.countSignUp(ipOf(request));
+    await this.accountLimiter.countSignUp(ipOf(request));
 
     const appwrite = new Account(this.clients.createAdminClient(request));
     // The ID is always made here, so nobody can pick their own.
@@ -232,7 +234,7 @@ export class AppwriteSessionService {
    */
   async signInAsGuest(request: RequestLike, response?: ResponseLike): Promise<Models.Session> {
     this.assertSameOrigin(request);
-    this.accountLimiter.countSignUp(ipOf(request));
+    await this.accountLimiter.countSignUp(ipOf(request));
     const appwrite = new Account(this.clients.createAdminClient(request));
     return this.finishSignIn(request, await appwrite.createAnonymousSession(), response);
   }
@@ -396,7 +398,7 @@ export class AppwriteSessionService {
     const signedIn = await this.auth.authenticate(request);
     if (!signedIn) throw new UnauthorizedException('Sign in to continue');
     const { user, client } = signedIn;
-    this.accountLimiter.countSend(ipOf(request), user.email || user.$id);
+    await this.accountLimiter.countSend(ipOf(request), user.email || user.$id);
     await new Account(client).createEmailVerification({ url: link.url });
   }
 
@@ -486,7 +488,7 @@ export class AppwriteSessionService {
       'A password reset',
     );
     const address = normalizeEmail(email);
-    const attempt = this.codeLimiter.reserve(ipOf(request), address, { perAccount: true });
+    const attempt = await this.codeLimiter.reserve(ipOf(request), address, { perAccount: true });
     const complete = async () => {
       const userId = (await this.findUserId(address)) ?? this.standInUserId(address);
       await new Account(this.clients.createClient()).updateRecoveryOTP({
@@ -555,13 +557,13 @@ export class AppwriteSessionService {
   }
 
   /** Applies `signInLimit`. */
-  private limited(
+  private async limited(
     request: RequestLike,
     account: string,
     signIn: () => Promise<Models.Session>,
     options?: { perAccount?: boolean },
   ): Promise<Models.Session> {
-    const attempt = this.limiter.reserve(ipOf(request), account, options);
+    const attempt = await this.limiter.reserve(ipOf(request), account, options);
     return this.counted(attempt, 'failed sign-in attempts', signIn, isRejectedCredentials);
   }
 
@@ -578,10 +580,10 @@ export class AppwriteSessionService {
     if (!attempt.allowed) throw tooManyRequests(what, attempt.retryAfter);
     try {
       const result = await run();
-      attempt.succeed();
+      await attempt.succeed();
       return result;
     } catch (error) {
-      if (!rejected(error)) attempt.refund();
+      if (!rejected(error)) await attempt.refund();
       throw error;
     }
   }
@@ -593,7 +595,7 @@ export class AppwriteSessionService {
     send: (account: Account, address: string) => Promise<unknown>,
   ): Promise<void> {
     const address = normalizeEmail(email);
-    this.accountLimiter.countSend(ipOf(request), address);
+    await this.accountLimiter.countSend(ipOf(request), address);
     try {
       await send(new Account(this.clients.createAdminClient(request)), address);
     } catch (error) {

@@ -8,6 +8,9 @@ All notable changes to this package. The format follows
 
 ### Added
 
+- `limitStore` option and `RedisLimitStore`, in `nestjs-appwrite-sdk/redis`: every instance shares the
+  counts of `signInLimit` and `accountLimit`. `limitStoreFailure` says whether limited calls are
+  refused while the store fails, or counted in memory.
 - `AppwriteSessionService`: server-side sign-in with email and password, one-time tokens and
   OAuth2, and sign-out, with hardened session cookies (`cookie` option).
 - Failed sign-ins are limited per IP address and account (`signInLimit` option), and guesses at
