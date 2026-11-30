@@ -373,7 +373,7 @@ export class AppwriteSessionService {
     if (response && this.clients.options.sessionCookieName !== false)
       this.clearSessionCookie(response);
     if (!found) return;
-    this.auth.forget(found.credentials);
+    await this.auth.forget(found.credentials);
     try {
       await new Account(this.clients.createClientForCredentials(found.credentials)).deleteSession({
         sessionId: 'current',
@@ -383,7 +383,7 @@ export class AppwriteSessionService {
       if (!(isAppwriteException(error) && error.code === 401)) throw error;
     } finally {
       // Again, as a request verified during the delete may have cached it.
-      this.auth.forget(found.credentials);
+      await this.auth.forget(found.credentials);
     }
   }
 
@@ -421,7 +421,7 @@ export class AppwriteSessionService {
     );
     // Without the API key, so Appwrite's own limit on attempts applies.
     await new Account(this.clients.createClient()).updateEmailVerification({ userId, secret });
-    this.auth.forgetUser(userId);
+    await this.auth.forgetUser(userId);
   }
 
   /**
@@ -454,7 +454,7 @@ export class AppwriteSessionService {
       'A password reset',
     );
     await new Account(this.clients.createClient()).updateRecovery({ userId, secret, password });
-    this.auth.forgetUser(userId);
+    await this.auth.forgetUser(userId);
   }
 
   /**
@@ -505,7 +505,7 @@ export class AppwriteSessionService {
         complete,
         isWrongCode,
       );
-      this.auth.forgetUser(userId);
+      await this.auth.forgetUser(userId);
     } catch (error) {
       // One answer for both, so an unknown address looks like a wrong code.
       if (isAppwriteException(error) && WRONG_CODE.has(error.type)) throw wrongCode();
@@ -653,7 +653,7 @@ export class AppwriteSessionService {
     const previous = readCookie(readHeader(request.headers ?? {}, 'cookie'), name);
     if (!previous || previous === next.secret) return;
     const credentials = { type: 'session', secret: previous } as const;
-    this.auth.forget(credentials);
+    await this.auth.forget(credentials);
     try {
       await new Account(this.clients.createSessionClient(previous)).deleteSession({
         sessionId: 'current',
@@ -661,7 +661,7 @@ export class AppwriteSessionService {
     } catch {
       // Already invalid.
     } finally {
-      this.auth.forget(credentials);
+      await this.auth.forget(credentials);
     }
   }
 

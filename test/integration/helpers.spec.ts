@@ -129,7 +129,7 @@ describe('the user cache', () => {
     await verify(first);
     await verify(second);
     await users().deleteSessions({ userId: person.id });
-    auth.forget({ type: 'session', secret: first });
+    await auth.forget({ type: 'session', secret: first });
     await expect(verify(first)).rejects.toMatchObject({ status: 401 });
     await expect(verify(second)).resolves.toBeDefined();
     await app.close();

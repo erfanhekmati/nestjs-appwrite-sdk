@@ -603,7 +603,8 @@ export class ContextController {
 is fresh, a user whose session was deleted, who was blocked, or who lost a label keeps the access
 they had.
 
-After you change what a user may do, such as their labels, call `forgetUser(userId)`.
+After you change what a user may do, such as their labels, call `await forgetUser(userId)`. Await
+`forget()` too: both return a promise.
 
 The cache lives in each process, so `forget()`, `forgetUser()` and `signOutAllUsers()` clear it only
 in the process that calls them. Keep the TTL to a few seconds, and leave it at `0` (the default) where

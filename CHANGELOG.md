@@ -51,7 +51,8 @@ All notable changes to this package. The format follows
 - `@OnAppwriteEvent()`, `AppwriteEventsModule` and `AppwriteEventDispatcher` route webhook events
   to methods.
 - `auth.session()` on the auth context loads the current session.
-- `AppwriteAuthService.forgetUser(userId)` drops every cached session and JWT of a user.
+- `AppwriteAuthService.forgetUser(userId)` drops every cached session and JWT of a user. It returns
+  a promise.
 - `AppwriteTestingModule` takes a `session`; `createMockSession()` builds one.
 - `FakeAppwrite` handles pending MFA, MFA factors and challenges, anonymous sessions and reading the
   current session.
@@ -70,6 +71,7 @@ All notable changes to this package. The format follows
 
 ### Changed
 
+- `AppwriteAuthService.forget()` now returns a promise. Await it.
 - `@RequireLabels()`, `@RequireTeam()` and `@RequireVerifiedEmail()` now always apply, even on
   routes or classes marked `@Public()` or `@OptionalAuth()`. Before, a guest could reach such a
   route.

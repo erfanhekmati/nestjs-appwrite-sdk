@@ -85,7 +85,7 @@ describe('the verified-user cache', () => {
       await verifyAll();
       expect(lookups()).toHaveLength(4);
 
-      auth.forgetUser('ana');
+      await auth.forgetUser('ana');
       await verifyAll();
 
       expect(lookups()).toHaveLength(7);
@@ -124,6 +124,21 @@ describe('the verified-user cache', () => {
       await auth.verify(credentials);
 
       expect(lookups()).toHaveLength(2);
+    });
+  });
+
+  describe('forget()', () => {
+    it('drops only the credentials it is given', async () => {
+      const { auth } = services();
+      const [first, second] = [sessionOf('ana'), sessionOf('ana')];
+      await auth.verify(first);
+      await auth.verify(second);
+
+      await expect(auth.forget(first)).resolves.toBeUndefined();
+      await auth.verify(first);
+      await auth.verify(second);
+
+      expect(lookups()).toHaveLength(3);
     });
   });
 

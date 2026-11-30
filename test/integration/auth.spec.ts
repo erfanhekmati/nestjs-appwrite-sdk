@@ -306,7 +306,7 @@ describe('losing access', () => {
     await get().expect(200);
     await users().deleteSessions({ userId: other.id });
     await get().expect(200);
-    cached.get(AppwriteAuthService).forgetUser(other.id);
+    await cached.get(AppwriteAuthService).forgetUser(other.id);
     await get().expect(401);
     await cached.close();
   });

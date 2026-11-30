@@ -75,7 +75,7 @@ export class AppwriteAuthService {
   }
 
   /** Evicts from this process's cache only; other instances wait out `auth.cacheTtl`. */
-  forget(credentials: AppwriteCredentials): void {
+  async forget(credentials: AppwriteCredentials): Promise<void> {
     this.cache.delete(credentials);
   }
 
@@ -83,7 +83,7 @@ export class AppwriteAuthService {
    * `forget()` for every session and JWT of a user, such as after changing their
    * labels or blocking them. This process's cache only.
    */
-  forgetUser(userId: string): void {
+  async forgetUser(userId: string): Promise<void> {
     this.cache.deleteUser(userId);
   }
 
