@@ -351,18 +351,20 @@ export const appwrite = AppwriteModule.forRootAsync({ useClass: AppwriteConfigSe
 
 **Cookies and sign-in**
 
-| Option                | Default                 | What it does                                                                                                |
-| --------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `sessionCookieName`   | `a_session_<projectId>` | Cookie that holds the session secret. `false` means cookies are never read or set.                          |
-| `cookie.domain`       | —                       | `Domain` of the session cookie. Leave it out to keep the cookie on the exact host.                          |
-| `cookie.path`         | `/`                     | `Path` of the session cookie.                                                                               |
-| `cookie.secure`       | `true`                  | `Secure` attribute. Safari refuses secure cookies on `http://localhost`; turn this off only for that.       |
-| `cookie.sameSite`     | `lax`                   | `lax`, `strict` or `none`. `none` needs `secure`.                                                           |
-| `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off.      |
-| `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.              |
-| `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.           |
-| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: see [limits](#limits-on-messages-and-accounts). `false` turns it off. |
-| `trustProxy`          | `false`                 | Send `req.ip` to Appwrite ([ignored by 2.7.4](#known-limits)). Only if your adapter trusts its proxy.       |
+| Option                | Default                 | What it does                                                                                                        |
+| --------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `sessionCookieName`   | `a_session_<projectId>` | Cookie that holds the session secret. `false` means cookies are never read or set.                                  |
+| `cookie.domain`       | —                       | `Domain` of the session cookie. Leave it out to keep the cookie on the exact host.                                  |
+| `cookie.path`         | `/`                     | `Path` of the session cookie.                                                                                       |
+| `cookie.secure`       | `true`                  | `Secure` attribute. Safari refuses secure cookies on `http://localhost`; turn this off only for that.               |
+| `cookie.sameSite`     | `lax`                   | `lax`, `strict` or `none`. `none` needs `secure`.                                                                   |
+| `csrf`                | on                      | [Rejects cross-origin writes](#cross-origin-protection) signed in by the cookie. `false` turns it off.              |
+| `csrf.trustedOrigins` | `[]`                    | Origins of your own frontends that may send the cookie, for example `https://app.example.com`.                      |
+| `signInLimit`         | 10 per 15 min           | `{ maxFailures, windowMs }` for [failed sign-ins](#brute-force-protection). `false` turns it off.                   |
+| `accountLimit`        | 5 / 20 per hour         | `{ maxSends, maxSignUps, windowMs }`: see [limits](#limits-on-messages-and-accounts). `false` turns it off.         |
+| `limitStore`          | this process's memory   | Where both limits keep their counts, such as a Redis [shared by every instance](#sharing-limits-between-instances). |
+| `limitStoreFailure`   | `refuse`                | While that store fails: `refuse` answers `503`, `memory` counts in each process.                                    |
+| `trustProxy`          | `false`                 | Send `req.ip` to Appwrite ([ignored by 2.7.4](#known-limits)). Only if your adapter trusts its proxy.               |
 
 **Behaviour**
 
@@ -863,9 +865,7 @@ How the counting works:
 - The limit uses `req.ip`. Behind a proxy, tell your adapter to trust it (Express `trust proxy`,
   Fastify `trustProxy`), so `req.ip` is the client's address rather than the proxy's.
 - The counts live in each process's memory, which holds a limited number of them. With several
-  instances, also put
-  [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting) with shared storage on the
-  sign-in routes.
+  instances, [share them](#sharing-limits-between-instances).
 
 ### Cross-origin protection
 
@@ -900,7 +900,62 @@ The `accountLimit` option caps what callers can make Appwrite do before they sig
 - 20 new accounts per IP address per hour, counting sign-ups and guests together.
 
 Every attempt counts, whatever comes of it, and the next one gets `429` with `retryAfter`. Like the
-sign-in limit, the counts live in each process's memory and use `req.ip`.
+sign-in limit, it uses `req.ip` and counts in each process's memory, unless you
+[share the counts](#sharing-limits-between-instances).
+
+### Sharing limits between instances
+
+In memory, every instance of your application counts for itself: with four of them, an attacker gets up
+to four times the guesses, and a restart clears the counts. Keep the counts of `signInLimit` and
+`accountLimit` in Redis (4 or later) or Valkey instead:
+
+```ts
+// app.module.ts
+import { Module } from '@nestjs/common';
+import { AppwriteModule } from 'nestjs-appwrite-sdk';
+import { RedisLimitStore } from 'nestjs-appwrite-sdk/redis';
+import { Redis } from 'ioredis';
+
+const redis = new Redis(process.env.REDIS_URL!);
+
+@Module({
+  imports: [
+    AppwriteModule.forRoot({
+      endpoint: process.env.APPWRITE_ENDPOINT!,
+      projectId: process.env.APPWRITE_PROJECT_ID!,
+      apiKey: process.env.APPWRITE_API_KEY!,
+      limitStore: new RedisLimitStore(redis),
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+`RedisLimitStore` takes the client you already use: `ioredis` or `iovalkey`, or `redis` (node-redis,
+which you connect yourself). For any other, pass a function `(script, keys, args) => reply` that runs a
+Lua script. You keep control of the client, so close it when the application stops. The second argument
+has these options:
+
+| Option    | Default           | What it does                                                      |
+| --------- | ----------------- | ----------------------------------------------------------------- |
+| `prefix`  | `nestjs-appwrite` | Starts every key. Set it to keep staging and production apart.    |
+| `timeout` | `1000`            | Milliseconds to wait for Redis before the store counts as failed. |
+
+- **Atomic:** checking and counting is one script, so attempts sent at once to different instances
+  don't get past the limit.
+- **Projects** are counted apart, so [connections](#multiple-projects) can share a store.
+- **Privacy:** keys hold SHA-256 hashes instead of addresses and emails. Whoever can read Redis can
+  still check whether an address they know is there.
+- **Cluster:** all keys are in one slot, which scripts need.
+- **Eviction:** a Redis that evicts keys when it is full forgets counts. Use one that doesn't.
+
+**When Redis fails**, sign-in, sign-up, guest sign-in, recovery and verification emails and resets by
+code answer `503`, and the error is logged once per outage. Requests that are signed in already aren't
+affected. To stay available with weaker limits, set `limitStoreFailure: 'memory'`: each process then
+counts for itself until Redis answers again.
+
+For another database, implement `LimitStore`: `count()`, `takeBack()` and `reset()`. `count()` has to
+be atomic.
 
 ### Using the service in middleware
 
@@ -938,9 +993,9 @@ Complete controllers for the other account journeys. Your Appwrite project must 
 (or SMS), and the hosts of any redirect URLs must be platforms of the project.
 
 > **Warning** Public routes like these invite abuse. The package limits failed attempts, emails and
-> new accounts in each process. Add
-> [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting) when you run several
-> instances, and on routes it doesn't limit.
+> new accounts in each process. When you run several instances,
+> [share the limits](#sharing-limits-between-instances). Add
+> [`@nestjs/throttler`](https://docs.nestjs.com/security/rate-limiting) on routes it doesn't limit.
 
 ### Sign-up
 
@@ -2175,9 +2230,10 @@ Where the fake differs from Appwrite:
 
 - [ ] Use [`helmet`](https://docs.nestjs.com/security/helmet) and an explicit CORS setup.
 - [ ] Set `trust proxy` correctly behind a load balancer, so `req.ip` is the client's address.
-- [ ] Add `ThrottlerGuard` on the start of a passkey sign-in, on routes that send sign-in links or
-      codes, and everywhere the built-in limits apply if you run several instances. Register it
-      **before** `AppwriteAuthGuard`, since each request with credentials calls Appwrite.
+- [ ] [Share the limits](#sharing-limits-between-instances) if you run several instances.
+- [ ] Add `ThrottlerGuard` on the start of a passkey sign-in, and on routes that send sign-in links or
+      codes. Register it **before** `AppwriteAuthGuard`, since each request with credentials calls
+      Appwrite.
 - [ ] Keep the API key in the environment, with only the scopes you use.
 - [ ] Validate request bodies with a `ValidationPipe`.
 - [ ] Keep `GET` routes free of side effects.
@@ -2194,9 +2250,11 @@ Where the fake differs from Appwrite:
 - **Caller's address:** self-hosted Appwrite 2.7.4 ignores the address that `trustProxy` sends, so
   sessions record the address your server calls from. The user agent does arrive. Appwrite Cloud
   hasn't been tested. The package's own limits use `req.ip` and aren't affected.
-- **Per process:** the limits and the user cache aren't shared between instances. Appwrite's own limit
-  on completing a recovery or verification does cover them all, unless the server runs with
-  `_APP_OPTIONS_ABUSE=disabled`.
+- **Per process:** the user cache isn't shared between instances, and neither are the limits without a
+  [`limitStore`](#sharing-limits-between-instances). Appwrite's own limit on completing a recovery or
+  verification does cover them all, unless the server runs with `_APP_OPTIONS_ABUSE=disabled`.
+- **Redis clients:** `RedisLimitStore` has been run with `ioredis` 5, on Redis 7 and 8 and on a cluster.
+  node-redis, `iovalkey` and Valkey haven't been tried.
 - **Reset codes:** someone who knows an email address can use up its code attempts. The user can wait
   15 minutes, or reset by link.
 - **Emails:** they can also use up its hourly recovery and verification emails, so no more arrive
@@ -2217,6 +2275,7 @@ Where the fake differs from Appwrite:
 | `502 The Appwrite service did not complete the request`       | Appwrite failed, or your setup did. Check the key's scopes and expiry, the project ID and the endpoint.                           |
 | `429 Too many failed sign-in attempts`                        | The [sign-in limit](#brute-force-protection). Behind a proxy, check that `req.ip` is the client's address.                        |
 | `429 Too many messages requested` or `sign-ups`               | The [account limit](#limits-on-messages-and-accounts). Check `req.ip` behind a proxy too.                                         |
+| `503 This is not available at the moment`                     | The [limit store](#sharing-limits-between-instances) failed. The log has its error.                                               |
 | `403 Cross-origin sign-in or account request was rejected`    | Add your frontend to `csrf.trustedOrigins`.                                                                                       |
 | `there is no response to set cookies on`                      | In GraphQL, add `res` to the context. Or pass `{ cookie: false }`.                                                                |
 | `"sessionCookieName" is false`                                | Pass `{ cookie: false }` to the sign-in method.                                                                                   |
@@ -2295,8 +2354,10 @@ Import them with `type`. Your editor shows the fields of each.
 | Files      | `UploadedFileLike`, `UploadOptions`, `DownloadOptions`                                                                                                                                                                                                                                                                        |
 | Webhooks   | `AppwriteWebhookEvent`                                                                                                                                                                                                                                                                                                        |
 | Errors     | `AppwriteExceptionLike`, `ToHttpExceptionOptions`                                                                                                                                                                                                                                                                             |
+| Limits     | `LimitStore`, `LimitCounter`, `LimitResult`, `LimitStoreFailure`                                                                                                                                                                                                                                                              |
 | Structural | `RequestLike`, `RequestHeaders` and `ResponseLike` (Express, Fastify and Node.js objects all fit), `AppwriteServiceClass`                                                                                                                                                                                                     |
 | `/health`  | `AppwritePingCheckOptions`                                                                                                                                                                                                                                                                                                    |
+| `/redis`   | `RedisLimitStoreOptions`, `RedisEval`, `IoredisLike`, `NodeRedisLike`                                                                                                                                                                                                                                                         |
 | `/testing` | `AppwriteTestingModuleOptions`, `FakeAppwriteOptions`, `FakeFailure`, `FakeEmail`, `RecordedRequest`                                                                                                                                                                                                                          |
 
 ### From the other entry points
@@ -2304,6 +2365,7 @@ Import them with `type`. Your editor shows the fields of each.
 | Entry point                   | Exports                                                                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `nestjs-appwrite-sdk/health`  | `AppwriteHealthModule`, `AppwriteHealthIndicator`                                                                       |
+| `nestjs-appwrite-sdk/redis`   | `RedisLimitStore`                                                                                                       |
 | `nestjs-appwrite-sdk/testing` | `AppwriteTestingModule`, `FakeAppwrite`, `OfflineClient`, `createMockUser`, `createMockMembership`, `createMockSession` |
 
 `OfflineClient` is the client `AppwriteTestingModule` uses. It rejects every call, so you can pass it

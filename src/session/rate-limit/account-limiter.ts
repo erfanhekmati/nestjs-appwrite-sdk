@@ -1,10 +1,5 @@
-import {
-  type Counter,
-  FixedWindows,
-  PER_IP_FACTOR,
-  countAll,
-  tooManyRequests,
-} from './fixed-windows.js';
+import { type LimitCounts, PER_IP_FACTOR, tooManyRequests } from './limit-counts.js';
+import type { LimitCounter } from './limit-store.js';
 
 export interface AccountLimitOptions {
   /**
@@ -45,39 +40,41 @@ export function resolveAccountLimit(
 /**
  * Limits what a caller can make Appwrite do before signing in: send messages and
  * create accounts. Every attempt counts, whatever comes of it, and whether or not
- * the account exists. In-memory and per process, like `AttemptLimiter`.
+ * the account exists.
  */
 export class AccountLimiter {
-  private readonly recipients: FixedWindows;
-  private readonly senders: FixedWindows;
-  private readonly signUps: FixedWindows;
-
   constructor(
     private readonly limit: ResolvedAccountLimit,
-    now: () => number = Date.now,
-  ) {
-    this.recipients = new FixedWindows(limit.windowMs, now);
-    this.senders = new FixedWindows(limit.windowMs, now);
-    this.signUps = new FixedWindows(limit.windowMs, now);
-  }
+    private readonly counts: LimitCounts,
+  ) {}
 
-  /** @throws HttpException 429 */
-  countSend(ip: string, recipient: string): void {
+  /**
+   * @throws HttpException 429
+   * @throws ServiceUnavailableException when the limit store fails
+   */
+  async countSend(ip: string, recipient: string): Promise<void> {
     const { maxSends } = this.limit;
-    this.count('messages requested', [
-      { windows: this.recipients, key: recipient.trim().toLowerCase(), max: maxSends },
-      { windows: this.senders, key: ip, max: maxSends * PER_IP_FACTOR },
+    await this.count('messages requested', [
+      this.counter('recipient', recipient.trim().toLowerCase(), maxSends),
+      this.counter('sender', ip, maxSends * PER_IP_FACTOR),
     ]);
   }
 
-  /** @throws HttpException 429 */
-  countSignUp(ip: string): void {
-    this.count('sign-ups', [{ windows: this.signUps, key: ip, max: this.limit.maxSignUps }]);
+  /**
+   * @throws HttpException 429
+   * @throws ServiceUnavailableException when the limit store fails
+   */
+  async countSignUp(ip: string): Promise<void> {
+    await this.count('sign-ups', [this.counter('sign-up', ip, this.limit.maxSignUps)]);
   }
 
-  private count(what: string, counters: Counter[]): void {
+  private counter(group: string, key: string, max: number): LimitCounter {
+    return this.counts.counter(group, key, max, this.limit.windowMs);
+  }
+
+  private async count(what: string, counters: LimitCounter[]): Promise<void> {
     if (!this.limit.enabled) return;
-    const counted = countAll(counters);
+    const counted = await this.counts.count(counters);
     if (!counted.allowed) throw tooManyRequests(what, counted.retryAfter);
   }
 }

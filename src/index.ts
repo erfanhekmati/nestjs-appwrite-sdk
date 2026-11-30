@@ -81,6 +81,8 @@ export {
   type TokenSignIn,
   type VerificationLink,
 } from './session/appwrite-session.service.js';
+export type { LimitStoreFailure } from './session/rate-limit/limit-counts.js';
+export type { LimitCounter, LimitResult, LimitStore } from './session/rate-limit/limit-store.js';
 export { type AppwriteAuthFlow, type FlowOptions, bindAuthFlow } from './session/auth-flow.js';
 export { AuthFlow } from './session/auth-flow.decorator.js';
 export {

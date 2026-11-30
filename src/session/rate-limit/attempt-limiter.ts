@@ -1,4 +1,4 @@
-import { type Counter, FixedWindows, PER_IP_FACTOR, countAll } from './fixed-windows.js';
+import { type LimitCounts, PER_IP_FACTOR } from './limit-counts.js';
 
 export interface SignInLimitOptions {
   /**
@@ -37,29 +37,22 @@ export type Reservation =
   | {
       allowed: true;
       /** Takes the attempt back, when its outcome says nothing about the credentials. */
-      refund(): void;
+      refund(): Promise<void>;
       /** `refund()`, and clears what the account has counted against this IP address. */
-      succeed(): void;
+      succeed(): Promise<void>;
     };
 
 /**
  * Fixed-window counter of failed attempts, per IP+account, per IP and, on request,
- * per account. In-memory and per process: pair it with a shared throttler when
- * running several instances.
+ * per account.
  */
 export class AttemptLimiter {
-  /** Keyed by IP address, alone or with an account. */
-  private readonly byAddress: FixedWindows;
-  /** Kept apart, so attempts that aren't counted per account can't push these out. */
-  private readonly byAccount: FixedWindows;
-
+  /** @param name keeps the counts apart from those of other limiters */
   constructor(
     private readonly limit: ResolvedSignInLimit,
-    now: () => number = Date.now,
-  ) {
-    this.byAddress = new FixedWindows(limit.windowMs, now);
-    this.byAccount = new FixedWindows(limit.windowMs, now);
-  }
+    private readonly counts: LimitCounts,
+    private readonly name: string,
+  ) {}
 
   /**
    * Checks the limits and counts the attempt in one step. It stays counted, as a
@@ -67,29 +60,32 @@ export class AttemptLimiter {
    *
    * `perAccount` also counts the account across all IP addresses, for secrets
    * short enough to guess.
+   *
+   * @throws ServiceUnavailableException when the limit store fails
    */
-  reserve(ip: string, account: string, options: { perAccount?: boolean } = {}): Reservation {
-    if (!this.limit.enabled) return { allowed: true, refund() {}, succeed() {} };
+  async reserve(
+    ip: string,
+    account: string,
+    options: { perAccount?: boolean } = {},
+  ): Promise<Reservation> {
+    if (!this.limit.enabled) return { allowed: true, async refund() {}, async succeed() {} };
 
     const name = account.trim().toLowerCase();
-    const { maxFailures } = this.limit;
-    const pair = JSON.stringify([ip, name]);
-    const counters: Counter[] = [
-      { windows: this.byAddress, key: pair, max: maxFailures },
-      { windows: this.byAddress, key: JSON.stringify([ip]), max: maxFailures * PER_IP_FACTOR },
-    ];
-    if (options.perAccount) {
-      counters.push({ windows: this.byAccount, key: name, max: maxFailures });
-    }
+    const { maxFailures, windowMs } = this.limit;
+    const counter = (group: string, key: string, max: number) =>
+      this.counts.counter(`${this.name}:${group}`, key, max, windowMs);
+    const pair = counter('address', JSON.stringify([ip, name]), maxFailures);
+    const counters = [pair, counter('address', JSON.stringify([ip]), maxFailures * PER_IP_FACTOR)];
+    // A group of its own, so attempts that aren't counted per account can't push these out.
+    if (options.perAccount) counters.push(counter('account', name, maxFailures));
 
-    const counted = countAll(counters);
+    const counted = await this.counts.count(counters);
     if (!counted.allowed) return counted;
     return {
       allowed: true,
       refund: counted.takeBack,
-      succeed: () => {
-        counted.takeBack();
-        this.byAddress.delete(pair);
+      succeed: async () => {
+        await Promise.all([counted.takeBack(), counted.reset(pair)]);
       },
     };
   }
