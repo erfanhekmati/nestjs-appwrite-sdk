@@ -4,11 +4,8 @@ The [Appwrite](https://appwrite.io) integration for [NestJS](https://nestjs.com)
 into your application the Nest way: modules, dependency injection, guards, decorators, pipes,
 exception filters and testing utilities.
 
-> **Status: 1.0.0 alpha.** The API may still change before 1.0.0. See the
-> [changelog](CHANGELOG.md).
->
 > This is a community package. It is not made by Appwrite, and it is not related to the
-> `nestjs-appwrite` package on npm.
+> `nestjs-appwrite` package on npm. Changes are listed in the [changelog](CHANGELOG.md).
 
 ## Table of contents
 
@@ -76,7 +73,7 @@ what a NestJS application needs around it:
 ## Installation
 
 ```bash
-npm install nestjs-appwrite-sdk@alpha node-appwrite
+npm install nestjs-appwrite-sdk node-appwrite
 ```
 
 Only if you use the [health check](#health-checks):

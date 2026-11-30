@@ -6,6 +6,11 @@ All notable changes to this package. The format follows
 
 ## Unreleased
 
+## 1.0.0 - 2026-11-30
+
+The first stable release, and the first on npm. The changes below are since the 1.0.0-alpha.0
+preview.
+
 ### Added
 
 - `limitStore` option and `RedisLimitStore`, in `nestjs-appwrite-sdk/redis`: every instance shares the

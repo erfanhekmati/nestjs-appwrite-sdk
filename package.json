@@ -1,6 +1,6 @@
 {
   "name": "nestjs-appwrite-sdk",
-  "version": "1.0.0-alpha.0",
+  "version": "1.0.0",
   "description": "Appwrite for NestJS: injectable SDK services, an auth guard for HTTP, GraphQL and WebSockets, server-side sign-in, typed tables, transactions, webhooks, error mapping, health checks and a fake Appwrite for tests.",
   "keywords": [
     "nestjs",
