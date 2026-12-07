@@ -13,6 +13,7 @@ exception filters and testing utilities.
 
 - [Introduction](#introduction)
 - [Installation](#installation)
+- [AI assistant skill](#ai-assistant-skill)
 - [Quick start](#quick-start)
 - [Core concepts](#core-concepts)
 - [Configuration](#configuration)
@@ -91,6 +92,16 @@ npm install @nestjs/terminus
 The package is published as ESM. CommonJS applications, such as the default `nest new` template, can
 load it with `require()`, which Node.js supports from version 20.19. CI tests every combination of
 Node.js 20.19, 22 and 24 with NestJS 11 and 12.
+
+## AI assistant skill
+
+The [SDK usage skill](.claude/skills/nestjs-appwrite-sdk/SKILL.md) gives AI assistants project-specific guidance on NestJS setup, user and admin permissions, sessions, and testing.
+
+- **Claude Code** can use the skill in this checkout. To share it with another application, copy the `nestjs-appwrite-sdk` skill folder into that project's `.claude/skills/`.
+- **Codex and Cursor** users can copy the same folder into their application's `.agents/skills/`.
+- **ChatGPT, Claude chat, or another assistant** can use the same instructions as context. Attach `SKILL.md` or paste its contents, then ask, for example, “Use this skill to add a guarded endpoint that lists the signed-in user's notes.”
+
+In an npm installation that includes the skill, its source folder is `node_modules/nestjs-appwrite-sdk/.claude/skills/nestjs-appwrite-sdk/`. Commit the copied folder in your application to share it with teammates.
 
 ## Quick start
 

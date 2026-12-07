@@ -35,6 +35,7 @@
     "dist",
     "!dist/**/*.spec.*",
     "src",
+    ".claude/skills/nestjs-appwrite-sdk/SKILL.md",
     "README.md",
     "LICENSE"
   ],
