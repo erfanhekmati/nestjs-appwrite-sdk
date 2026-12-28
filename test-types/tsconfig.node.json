@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "module": "node20",
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "strict": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "files": ["cjs-consumer.cts"]
+}

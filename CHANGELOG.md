@@ -6,6 +6,24 @@ All notable changes to this package. The format follows
 
 ## Unreleased
 
+## 1.0.1 - 2026-12-28
+
+### Added
+
+- An AI assistant skill for applications that use the package, in
+  `.claude/skills/nestjs-appwrite-sdk/SKILL.md`.
+
+### Fixed
+
+- CommonJS TypeScript applications could not type-check code that passed `node-appwrite` classes or
+  objects to the package, such as `forFeature([Users])`, `@AppwriteSession(Account)` or
+  `withTransaction(tables, …)`. The package now ships CommonJS declarations (`.d.cts`) for them.
+
+### Documentation
+
+- In a CommonJS application, `instanceof AppwriteException` is `false` for errors from injected
+  services. Use `isAppwriteException()`.
+
 ## 1.0.0 - 2026-11-30
 
 The first stable release, and the first on npm. The changes below are since the 1.0.0-alpha.0

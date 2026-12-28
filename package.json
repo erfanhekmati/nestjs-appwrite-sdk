@@ -1,6 +1,6 @@
 {
   "name": "nestjs-appwrite-sdk",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Appwrite for NestJS: injectable SDK services, an auth guard for HTTP, GraphQL and WebSockets, server-side sign-in, typed tables, transactions, webhooks, error mapping, health checks and a fake Appwrite for tests.",
   "keywords": [
     "nestjs",
@@ -41,20 +41,44 @@
   ],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.js"
+      }
     },
     "./health": {
-      "types": "./dist/health/index.d.ts",
-      "default": "./dist/health/index.js"
+      "import": {
+        "types": "./dist/health/index.d.ts",
+        "default": "./dist/health/index.js"
+      },
+      "require": {
+        "types": "./dist/health/index.d.cts",
+        "default": "./dist/health/index.js"
+      }
     },
     "./redis": {
-      "types": "./dist/redis/index.d.ts",
-      "default": "./dist/redis/index.js"
+      "import": {
+        "types": "./dist/redis/index.d.ts",
+        "default": "./dist/redis/index.js"
+      },
+      "require": {
+        "types": "./dist/redis/index.d.cts",
+        "default": "./dist/redis/index.js"
+      }
     },
     "./testing": {
-      "types": "./dist/testing/index.d.ts",
-      "default": "./dist/testing/index.js"
+      "import": {
+        "types": "./dist/testing/index.d.ts",
+        "default": "./dist/testing/index.js"
+      },
+      "require": {
+        "types": "./dist/testing/index.d.cts",
+        "default": "./dist/testing/index.js"
+      }
     },
     "./package.json": "./package.json"
   },
@@ -63,16 +87,17 @@
     "provenance": true
   },
   "scripts": {
-    "build": "rimraf dist && tsc -p tsconfig.build.json",
+    "build": "rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-cjs-types.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck:cjs": "tsc -p test-types/tsconfig.node.json && tsc -p test-types/tsconfig.bundler.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "lint": "oxlint src test",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"*.md\"",
-    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"*.md\"",
-    "prepublishOnly": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build"
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\" \"test-types/**/*.cts\" \"*.md\"",
+    "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\" \"test-types/**/*.cts\" \"*.md\"",
+    "prepublishOnly": "npm run typecheck && npm run lint && npm run format:check && npm test && npm run build && npm run typecheck:cjs"
   },
   "peerDependencies": {
     "@nestjs/common": "^11.0.0 || ^12.0.0",

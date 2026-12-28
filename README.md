@@ -93,6 +93,10 @@ The package is published as ESM. CommonJS applications, such as the default `nes
 load it with `require()`, which Node.js supports from version 20.19. CI tests every combination of
 Node.js 20.19, 22 and 24 with NestJS 11 and 12.
 
+TypeScript has to read the package's `exports`, so set `moduleResolution` to `node16`, `nodenext` or
+`bundler`. In a CommonJS application, check errors with `isAppwriteException()` rather than
+`instanceof AppwriteException`: see [Notes](#notes).
+
 ## AI assistant skill
 
 The [SDK usage skill](.claude/skills/nestjs-appwrite-sdk/SKILL.md) gives AI assistants project-specific guidance on NestJS setup, user and admin permissions, sessions, and testing.
@@ -2297,6 +2301,7 @@ Where the fake differs from Appwrite:
 | `401 Invalid webhook signature`                               | `url` or `signatureKey` differs from the webhook in Appwrite.                                                                     |
 | `400 Sign-in was cancelled or failed`                         | The user or the provider stopped an [OAuth2 sign-in](#oauth2-sign-in).                                                            |
 | `uploadFile() needs a file with a buffer`                     | Keep uploads in memory: remove `dest` or `diskStorage` from the Multer options.                                                   |
+| `error instanceof AppwriteException` is `false`               | Use `isAppwriteException(error)`: see [Notes](#notes).                                                                            |
 | Nest can't resolve dependencies for an SDK service            | Import `AppwriteModule.forFeature([TheService])` in that module.                                                                  |
 | The cookie isn't saved on `http://localhost` in Safari        | Set `cookie.secure: false` in development only.                                                                                   |
 
@@ -2385,6 +2390,11 @@ to an SDK service you build in a test.
 - `node-appwrite` ships separate CommonJS and ESM builds. This package constructs the service classes
   you pass it and checks errors by shape rather than with `instanceof`, so it works with either
   build. Uploads use the `InputFile` class from the same build as your `Storage`.
+- The clients the package builds come from the ESM build, so in a CommonJS application the errors of
+  injected services, `@AppwriteSession()` services and table repositories are not instances of the
+  `AppwriteException` you import. `isAppwriteException(error)` is true for both.
+- The type declarations come in both formats (`.d.ts` and `.d.cts`), so the SDK types match the ones
+  your own code sees.
 
 ## License
 

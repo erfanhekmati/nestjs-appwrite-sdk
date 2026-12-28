@@ -40,6 +40,8 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+      # Needs the build: it reads the published declarations.
+      - run: npm run typecheck:cjs
 
   audit:
     runs-on: ubuntu-latest
